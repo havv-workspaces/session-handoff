@@ -1,0 +1,59 @@
+# Design — tiêu chí hoàn thành (định nghĩa TRƯỚC khi code)
+
+## Mục tiêu
+
+Khi % ngữ cảnh của một phiên Claude Code chạm ngưỡng người dùng đặt: lưu "bộ nhớ" bằng skill `handoff`, đề xuất compact hoặc clear (kèm lý do), sinh resume prompt cho phiên sau, và (chỉ khi user bật) tự mở phiên mới làm tiếp.
+
+## Kiến trúc
+
+```
+hooks/hooks.json        Stop + UserPromptSubmit -> node scripts/hook.ts
+scripts/hook.ts         đọc stdin JSON, tính %, quyết định, in JSON ra stdout
+scripts/handoff.ts      CLI cho skill: resolve | index | status | gitnexus | finish
+scripts/lib/            config, usage (đọc đuôi transcript), state, paths, gitnexus, indexmd, chain/spawn
+skills/handoff          lưu handoff (thủ công hoặc do hook chỉ thị)
+skills/handoff-status   xem % hiện tại + cấu hình hiệu lực
+```
+
+Hai chế độ (`mode`): `off`; `remind` (mặc định; chạm `remindAt` -> nhắc + gợi ý compact/clear); `auto` (chạm `autoAt` -> chỉ thị Claude chạy skill `handoff`, rồi nếu `continue: true` mở phiên mới).
+
+Giới hạn bản chất: hook KHÔNG thể tự gõ `/compact` hay `/clear`. "Tự clear" = lưu handoff + mở phiên mới (`claude -p`) và bỏ phiên cũ. Phiên mới chạy headless, không tương tác -> `continue` mặc định `false`.
+
+## Quyết định
+
+| Vấn đề | Chọn | Lý do / loại bỏ |
+|---|---|---|
+| Sự kiện hook | `Stop` (chính) + `UserPromptSubmit` (dự phòng) | Stop chạy sau mỗi lượt, transcript đã có usage mới. UserPromptSubmit bắt trường hợp Stop không chạy (ngắt) và đưa gợi ý thẳng vào ngữ cảnh Claude. Cả hai dùng chung trạng thái "đã nhắc" nên mỗi ngưỡng chỉ bắn một lần. |
+| Đầu ra remind | Stop: `systemMessage` (người dùng thấy). UPS: `additionalContext` (Claude thấy) | Không chặn lượt. |
+| Đầu ra auto | Stop: `{"decision":"block","reason":...}` bắt Claude chạy tiếp skill `handoff`; UPS: `additionalContext` | Là cơ chế chuẩn để hook ép Claude làm thêm. Bỏ qua khi `stop_hook_active` để không vòng lặp. |
+| Đo % | (input + cache_read + cache_creation) của dòng assistant chính mới nhất (bỏ `isSidechain`) / contextWindow | Theo yêu cầu. contextWindow là số hoặc bảng `{ "<chuỗi con của model>": n, "default": n }`. |
+| Đọc transcript | Đọc đuôi 256 KiB, tăng gấp đôi tới 16 MiB nếu chưa thấy usage | File tới hàng chục MB. |
+| Trạng thái | `~/.claude/session-handoff/state.json` (đổi bằng env `SESSION_HANDOFF_STATE_DIR`) | Ngoài repo, không bị commit. Dọn mục > 14 ngày, tối đa 200 phiên. |
+| Nối chuỗi | env `SESSION_HANDOFF_CHAIN=<chainId>:<depth>` truyền cho phiên con | Không cần đoán phiên con từ phía file. |
+| Dừng khi không tiến triển | Lưu dấu vân tay `git status --porcelain` + HEAD mỗi lần finish; nếu giống lần trước trong cùng chuỗi -> dừng | Đơn giản, không đọc nội dung hội thoại. |
+| Thư mục | `.claude/handoff/` mặc định; `handoffDir` đổi; `perSubmodule` ghi vào submodule, `_shared.md` ở root | Theo yêu cầu. |
+| Cấu hình | mặc định < `~/.claude/session-handoff.json` < `<project>/.claude/session-handoff.json`; kiểm tra tay | Lỗi -> dùng mặc định + cảnh báo trong output hook. Không zod để khỏi phụ thuộc runtime. |
+| GitNexus | `gitnexusIndex: off|auto`; auto chỉ khi phát hiện `.gitnexus/` hoặc `gitnexus` trong PATH | Spawn mảng tham số, timeout; không index root nếu CLAUDE.md root cấm. |
+
+## Giả định CHƯA kiểm chứng với Claude Code thật (phải ghi trong docs/báo cáo)
+
+1. Stdin hook có `session_id`, `transcript_path`, `cwd`, `hook_event_name`, `stop_hook_active` (theo tài liệu hook; chưa chạy thật qua plugin).
+2. Biến `${CLAUDE_PLUGIN_ROOT}` được mở rộng trong `hooks.json` (superpowers dùng cách này) và có thể không có trong SKILL.md.
+3. Đầu ra JSON `systemMessage`, `decision: block`, `hookSpecificOutput.additionalContext` được Claude Code xử lý như mô tả.
+4. Định dạng dòng transcript (`type: assistant`, `message.usage`, `message.model`, `isSidechain`, `timestamp`) — ĐÃ đối chiếu với một transcript thật trên máy dev Windows (chỉ xem tên khoá), nhưng định dạng có thể đổi theo phiên bản.
+5. `claude -p "<prompt>"` mở được phiên mới và tuân quyền mặc định; chưa chạy thật.
+
+## Tiêu chí hoàn thành (mỗi mục = ít nhất một test `node:test`, chạy offline)
+
+- C1 Tính %: từ fixture transcript giả có SENTINEL; lấy dòng assistant chính mới nhất (bỏ sidechain, dòng hỏng, dòng cắt giữa); công thức đúng; bảng contextWindow theo model; transcript lớn chỉ đọc đuôi (kiểm bằng số byte đọc).
+- C2 Không rò nội dung: stdout/stderr của hook và mọi file trạng thái không chứa SENTINEL.
+- C3 Ngưỡng một lần/phiên: remindAt bắn một lần, autoAt bắn một lần, phiên khác độc lập, dọn trạng thái cũ.
+- C4 Chế độ: off im lặng; remind đưa gợi ý compact/clear kèm lý do; auto đưa chỉ thị chạy skill handoff; `stop_hook_active` không chặn lần nữa.
+- C5 maxChain: depth từ env; vượt maxChain thì không spawn và có thông báo; dừng khi dấu vân tay không đổi.
+- C6 Resolve thư mục: project mặc định, `docs/handoff`, perSubmodule (qua .gitmodules), `_shared.md` ở root, cwd ở root, ngoài repo git.
+- C7 Phát hiện gitnexus có/không (thư mục .gitnexus, PATH); không chạy khi off; không index root bị CLAUDE.md cấm; lệnh spawn đúng tham số.
+- C8 Cấu hình: ưu tiên project > user > mặc định; file hỏng/giá trị sai -> mặc định + cảnh báo, không crash.
+- C9 INDEX.md: tạo mới, thêm dòng, cập nhật dòng cùng slug (không nhân bản), escape ký tự bảng.
+- C10 Spawn phiên mới (mock): `shell: false`, prompt là phần tử mảng riêng (không nội suy vào lệnh), cwd đúng, env chain đúng, detached, `continue: false` thì không spawn.
+- C11 Cấu trúc plugin: manifest, tên skill = thư mục, hooks.json hợp lệ; `claude plugin validate` (chạy tay).
+- C12 `tsc --noEmit` xanh.

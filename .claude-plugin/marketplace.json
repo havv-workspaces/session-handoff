@@ -1,0 +1,13 @@
+{
+  "name": "session-handoff-marketplace",
+  "description": "Local marketplace for the session-handoff plugin",
+  "owner": { "name": "owner" },
+  "plugins": [
+    {
+      "name": "session-handoff",
+      "description": "Save a handoff and resume prompt when the context window fills up",
+      "version": "0.1.0",
+      "source": "./"
+    }
+  ]
+}
