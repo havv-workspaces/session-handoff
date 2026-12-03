@@ -182,7 +182,7 @@ test('hook output and state never contain conversation text', () => {
   const env = isolatedEnv(root);
   const t = transcript(root, [userLine(), assistant(190000)]);
   const before = fs.readFileSync(t, 'utf8');
-  write(path.join(root, 'proj', '.claude', 'session-handoff.json'), JSON.stringify({ mode: 'auto', autoAt: 80 }));
+  write(path.join(root, 'proj', '.claude', 'session-handoff.json'), JSON.stringify({ mode: 'auto', autoAt: 80, contextWindow: 200000 }));
   const input = JSON.stringify({ session_id: 's1', transcript_path: t, cwd: path.join(root, 'proj'), hook_event_name: 'Stop' });
   const r = runHook(input, { ...env, CLAUDE_PROJECT_DIR: path.join(root, 'proj') });
   assert.ok(r.stdout.length > 0);

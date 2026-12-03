@@ -26,7 +26,7 @@ export const DEFAULTS: Config = {
   mode: 'remind',
   remindAt: 70,
   autoAt: 85,
-  contextWindow: 200000,
+  contextWindow: 1000000,
   maxChain: 3,
   continue: false,
   handoffDir: '.claude/handoff',

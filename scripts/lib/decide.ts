@@ -64,6 +64,13 @@ export function evaluate(o: {
   const cli = `node "${path.join(o.pluginRoot, 'scripts', 'handoff.ts')}"`;
   const event = input.hook_event_name ?? 'Stop';
 
+  // A reminder shown to the user at Stop is handed to Claude on the next prompt so it can suggest compact/clear itself.
+  if (event === 'UserPromptSubmit' && sess.pending) {
+    const text = sess.pending;
+    delete sess.pending;
+    return { pct, output: { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: text } } };
+  }
+
   let fired: 'remind' | 'auto' | undefined;
   let message = '';
   if (config.mode === 'auto' && pct >= config.autoAt && !sess.fired.auto) {
@@ -86,6 +93,9 @@ export function evaluate(o: {
       `[session-handoff] Context is at ${stats} (remindAt=${config.remindAt}%). ` +
       `Suggested: /${adv.action}, because ${adv.reason}. ` +
       `Run the \`handoff\` skill first to save decisions and a resume prompt.`;
+    if (event === 'Stop') {
+      sess.pending = `${message} Claude: in your next reply, briefly tell the user which of /compact or /clear you recommend and why (one or two sentences), then continue with their request.`;
+    }
   }
   if (!fired) return { output: null, pct };
   sess.fired[fired] = now;

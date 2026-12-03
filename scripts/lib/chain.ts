@@ -1,5 +1,6 @@
 // Chained sessions: depth tracking, safety limits and spawning of the next headless session.
 import crypto from 'node:crypto';
+import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import type { ChildProcess, SpawnOptions } from 'node:child_process';
 import { whichExe } from './gitnexus.ts';
@@ -59,32 +60,49 @@ export function buildResumePrompt(handoffFile: string, sharedFile: string): stri
 
 export interface SpawnSpec {
   command: string;
-  args: string[];
+  args: string[]; // constant, never contains generated text
+  stdinText: string; // the resume prompt, delivered through stdin
   options: SpawnOptions;
 }
 
-export function buildSpawnSpec(o: { cwd: string; prompt: string; chain: ChainInfo; nextDepth: number; command?: string; env?: NodeJS.ProcessEnv }): SpawnSpec {
+// Characters allowed in an executable path that may be run through a shell (.cmd/.bat shim on Windows).
+const SHELL_SAFE_PATH = /^[A-Za-z0-9 _.:\\/-]+$/;
+const CLAUDE_ARGS = ['-p'];
+
+/** Decides how an already-resolved claude executable may be started. null = refuse. */
+export function checkExecutable(command: string | null, platform: NodeJS.Platform = process.platform): { shell: boolean; reason?: string } | null {
+  if (!command || !path.isAbsolute(command)) return null;
+  if (/\.(cmd|bat)$/i.test(command)) {
+    if (platform !== 'win32' || !SHELL_SAFE_PATH.test(command)) return null;
+    return { shell: true };
+  }
+  return { shell: false };
+}
+
+export function buildSpawnSpec(o: { cwd: string; promptText: string; chain: ChainInfo; nextDepth: number; command: string; shell?: boolean; env?: NodeJS.ProcessEnv }): SpawnSpec {
   return {
-    command: o.command ?? 'claude',
-    args: ['-p', o.prompt], // prompt is one argv element; no shell ever parses it
+    command: o.shell ? '"' + o.command + '"' : o.command, // quoted only for the shell case; path was validated by checkExecutable
+    args: [...CLAUDE_ARGS],
+    stdinText: o.promptText, // prompt travels via stdin: no shell or argv parsing ever sees it
     options: {
       cwd: o.cwd,
-      shell: false,
+      shell: o.shell === true,
       detached: true,
-      stdio: 'ignore',
+      stdio: ['pipe', 'ignore', 'ignore'],
       windowsHide: true,
-      env: { ...(o.env ?? process.env), [CHAIN_ENV]: `${o.chain.chainId}:${o.nextDepth}` },
+      env: { ...(o.env ?? process.env), [CHAIN_ENV]: o.chain.chainId + ':' + o.nextDepth },
     },
   };
 }
 
-export type SpawnFn = (command: string, args: string[], options: SpawnOptions) => Pick<ChildProcess, 'unref' | 'pid'>;
+export type SpawnedChild = Pick<ChildProcess, 'unref' | 'pid'> & { stdin?: { end(data: string): unknown; on?: (ev: string, cb: () => void) => unknown } | null };
+export type SpawnFn = (command: string, args: string[], options: SpawnOptions) => SpawnedChild;
 
-export function launch(spec: SpawnSpec, spawnFn: SpawnFn = spawn as SpawnFn): { started: boolean; reason?: string; pid?: number } {
-  // A .cmd/.bat shim would need cmd.exe, which re-parses the prompt: refuse instead of risking injection.
-  if (/\.(cmd|bat)$/i.test(spec.command)) return { started: false, reason: `${spec.command} is a shell shim; install the native claude executable or continue manually` };
+export function launch(spec: SpawnSpec, spawnFn: SpawnFn = spawn as unknown as SpawnFn): { started: boolean; reason?: string; pid?: number } {
   try {
     const child = spawnFn(spec.command, spec.args, spec.options);
+    child.stdin?.on?.('error', () => {}); // child may exit before reading
+    child.stdin?.end(spec.stdinText);
     child.unref();
     return { started: true, pid: child.pid };
   } catch (e) {
@@ -92,6 +110,7 @@ export function launch(spec: SpawnSpec, spawnFn: SpawnFn = spawn as SpawnFn): { 
   }
 }
 
-export function resolveClaude(env: NodeJS.ProcessEnv = process.env): string {
-  return whichExe('claude', env) ?? 'claude';
+export function resolveClaude(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string | null {
+  const p = whichExe('claude', env, platform);
+  return p ? path.resolve(p) : null;
 }

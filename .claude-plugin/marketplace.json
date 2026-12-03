@@ -1,7 +1,7 @@
 {
   "name": "session-handoff-marketplace",
   "description": "Local marketplace for the session-handoff plugin",
-  "owner": { "name": "owner" },
+  "owner": { "name": "vuvanha2906" },
   "plugins": [
     {
       "name": "session-handoff",

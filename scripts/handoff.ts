@@ -2,7 +2,7 @@
 // Usage: node scripts/handoff.ts <resolve|index|status|gitnexus|finish> [options]
 import fs from 'node:fs';
 import path from 'node:path';
-import { buildResumePrompt, buildSpawnSpec, currentChain, decideContinue, gitFingerprint, launch, resolveClaude } from './lib/chain.ts';
+import { buildResumePrompt, buildSpawnSpec, checkExecutable, currentChain, decideContinue, gitFingerprint, launch, resolveClaude } from './lib/chain.ts';
 import type { FingerprintFn, SpawnFn } from './lib/chain.ts';
 import { claudeHome, contextWindowFor, loadConfig } from './lib/config.ts';
 import { runGitnexusIndex } from './lib/gitnexus.ts';
@@ -28,6 +28,8 @@ export interface Deps {
   env?: NodeJS.ProcessEnv;
   cwd?: string;
   spawnFn?: SpawnFn;
+  claudePath?: string | null;
+  platform?: NodeJS.Platform;
   fingerprint?: FingerprintFn;
 }
 
@@ -105,11 +107,18 @@ export function run(cmd: string, args: Args, deps: Deps = {}): unknown {
       const d = decideContinue({ continue: config.continue, maxChain: config.maxChain, chain: currentChain(env), state, fingerprint });
       saveState(stFile, state);
       const resumePrompt = buildResumePrompt(file, r.sharedFile);
-      const base = { decision: d.action, reason: d.reason, chainId: d.chain.chainId, depth: d.chain.depth, resumePrompt, spawned: false };
+      const resumeFile = file.replace(/\.md$/, '.resume.md');
+      fs.writeFileSync(resumeFile, resumePrompt + '\n');
+      const manual = 'claude -p < "' + resumeFile + '"';
+      const base = { decision: d.action, reason: d.reason, chainId: d.chain.chainId, depth: d.chain.depth, resumePrompt, resumeFile, manualCommand: manual, spawned: false };
       if (d.action !== 'spawn') return base;
-      const spec = buildSpawnSpec({ cwd: r.scopeRoot, prompt: resumePrompt, chain: d.chain, nextDepth: d.nextDepth, command: resolveClaude(env), env });
+      const platform = deps.platform ?? process.platform;
+      const claude = deps.claudePath !== undefined ? deps.claudePath : resolveClaude(env, platform);
+      const exe = checkExecutable(claude, platform);
+      if (!exe || !claude) return { ...base, reason: 'no safe claude executable resolved; run manually: ' + manual };
+      const spec = buildSpawnSpec({ cwd: r.scopeRoot, promptText: fs.readFileSync(resumeFile, 'utf8'), chain: d.chain, nextDepth: d.nextDepth, command: claude, shell: exe.shell, env });
       const res = launch(spec, deps.spawnFn);
-      return { ...base, spawned: res.started, reason: res.started ? 'next session started headless (claude -p)' : (res.reason ?? 'spawn failed') };
+      return { ...base, spawned: res.started, reason: res.started ? 'next session started headless (claude -p, prompt via stdin)' : (res.reason ?? 'spawn failed') + '; run manually: ' + manual };
     }
     default:
       throw new Error(`unknown command "${cmd}" (resolve|index|status|gitnexus|finish)`);

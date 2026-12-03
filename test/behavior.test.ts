@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { buildResumePrompt, buildSpawnSpec, decideContinue, launch, parseChainEnv, CHAIN_ENV } from '../scripts/lib/chain.ts';
-import { DEFAULTS } from '../scripts/lib/config.ts';
+import { buildResumePrompt, buildSpawnSpec, checkExecutable, decideContinue, launch, parseChainEnv, CHAIN_ENV } from '../scripts/lib/chain.ts';
+import { contextWindowFor, DEFAULTS } from '../scripts/lib/config.ts';
 import type { Config } from '../scripts/lib/config.ts';
 import { evaluate } from '../scripts/lib/decide.ts';
 import { detectGitnexus, rootForbidsIndex, runGitnexusIndex, whichExe } from '../scripts/lib/gitnexus.ts';
@@ -17,7 +17,7 @@ const PLAT = process.platform;
 const shim = (dir: string) => write(path.join(dir, PLAT === 'win32' ? 'gitnexus.exe' : 'gitnexus'), '');
 const cfg = (o: Partial<Config> = {}): Config => ({ ...DEFAULTS, ...o });
 const emptyState = () => loadState(path.join(tmp(), 'none.json'));
-const usage = (pct: number) => ({ tokens: pct * 2000, model: 'm', bytesRead: 1 });
+const usage = (pct: number) => ({ tokens: pct * 10000, model: 'm', bytesRead: 1 });
 const ev = (o: { pct: number; config?: Config; state?: ReturnType<typeof emptyState>; sid?: string; event?: string; active?: boolean; chain?: { chainId: string; depth: number } | null }) =>
   evaluate({
     input: { session_id: o.sid ?? 's', hook_event_name: o.event ?? 'Stop', stop_hook_active: o.active },
@@ -86,6 +86,7 @@ test('mode off is silent; chain limit mentioned in auto directive', () => {
 test('end to end through runHook: fires once, state persisted, invalid config reported', () => {
   const root = tmp();
   const env = { ...isolatedEnv(root), CLAUDE_PROJECT_DIR: path.join(root, 'proj') };
+  write(path.join(root, 'proj', '.claude', 'session-handoff.json'), JSON.stringify({ contextWindow: 200000 }));
   const t = transcript(root, [userLine(), assistant(150000)]); // 75% of 200000
   const input = JSON.stringify({ session_id: 'sess-1', transcript_path: t, cwd: root, hook_event_name: 'Stop' });
   const first = JSON.parse(runHook(input, env).stdout);
@@ -120,22 +121,41 @@ test('maxChain and no-change stop', () => {
 });
 
 // C10 spawn mock
-test('spawn spec: no shell, prompt is one argv element, env chain, detached', () => {
-  const nasty = 'a "b" $(rm -rf /) ; & | `x` \n end';
-  const spec = buildSpawnSpec({ cwd: '/w', prompt: nasty, chain: { chainId: 'c1', depth: 0 }, nextDepth: 1, command: 'claude', env: { PATH: 'p' } });
+test('spawn spec: constant argv, prompt only via stdin, env chain, detached, no shell', () => {
+  const nasty = 'a "b" $(rm -rf /) ; & | ^ % `x` \n end';
+  const spec = buildSpawnSpec({ cwd: '/w', promptText: nasty, chain: { chainId: 'c1', depth: 0 }, nextDepth: 1, command: '/usr/bin/claude', env: { PATH: 'p' } });
   assert.equal(spec.options.shell, false);
   assert.equal(spec.options.detached, true);
-  assert.deepEqual(spec.args, ['-p', nasty]);
+  assert.deepEqual(spec.args, ['-p']);
+  assert.equal(JSON.stringify(spec.args).includes('rm -rf'), false);
   assert.equal(spec.options.cwd, '/w');
   assert.equal((spec.options.env as Record<string, string>)[CHAIN_ENV], 'c1:1');
   const calls: unknown[][] = [];
+  const written: string[] = [];
   let unref = 0;
-  const res = launch(spec, (c, a, o) => (calls.push([c, a, o]), { pid: 7, unref: () => unref++ }));
+  const res = launch(spec, (c, a, o) => (calls.push([c, a, o]), { pid: 7, unref: () => unref++, stdin: { end: (d: string) => written.push(d) } }));
   assert.deepEqual(res, { started: true, pid: 7 });
   assert.equal(unref, 1);
   assert.equal(calls.length, 1);
-  assert.equal(launch({ ...spec, command: 'C:\\x\\claude.cmd' }, () => assert.fail('must not spawn')).started, false);
+  assert.deepEqual(written, [nasty]); // prompt goes through stdin untouched
+  assert.deepEqual(calls[0][1], ['-p']);
   assert.equal(launch(spec, () => { throw new Error('ENOENT'); }).started, false);
+});
+
+test('checkExecutable: shell only for safe .cmd on win32; odd or relative paths refused', () => {
+  assert.deepEqual(checkExecutable('/usr/local/bin/claude', 'linux'), { shell: false });
+  assert.deepEqual(checkExecutable('C:\\Users\\a b\\claude.exe', 'win32'), { shell: false });
+  assert.equal(checkExecutable(null, 'win32'), null);
+  assert.equal(checkExecutable('claude', 'linux'), null); // not absolute
+  if (process.platform === 'win32') {
+    assert.deepEqual(checkExecutable('C:\\Users\\a b\\npm\\claude.cmd', 'win32'), { shell: true });
+    for (const bad of ['C:\\x&calc\\claude.cmd', 'C:\\x%PATH%\\claude.cmd', 'C:\\x^y\\claude.cmd', 'C:\\x"y\\claude.cmd', 'C:\\x(1)\\claude.cmd']) assert.equal(checkExecutable(bad, 'win32'), null, bad);
+  }
+  assert.equal(checkExecutable('/opt/claude.cmd', 'linux'), null);
+  const spec = buildSpawnSpec({ cwd: '/w', promptText: 'x', chain: { chainId: 'c', depth: 0 }, nextDepth: 1, command: 'C:\\a b\\claude.cmd', shell: true });
+  assert.equal(spec.options.shell, true);
+  assert.equal(spec.command, '"C:\\a b\\claude.cmd"');
+  assert.deepEqual(spec.args, ['-p']);
 });
 
 function handoffRepo(config: Record<string, unknown>) {
@@ -146,30 +166,58 @@ function handoffRepo(config: Record<string, unknown>) {
   return { root, env, cwd: path.join(root, 'proj') };
 }
 
-test('finish: spawns mocked claude with chain env; stops at maxChain; never when disabled', () => {
+test('finish: writes .resume.md, spawns mocked claude with stdin prompt; stops at maxChain; never when disabled', () => {
   const { env, cwd } = handoffRepo({ continue: true, maxChain: 2 });
   const r = run('resolve', { slug: 'job' }, { env, cwd }) as { file: string };
   write(r.file, '# job');
-  const calls: { c: string; a: string[]; o: { env: Record<string, string> } }[] = [];
-  const spawnFn = (c: string, a: string[], o: unknown) => (calls.push({ c, a, o: o as never }), { pid: 1, unref() {} });
-  let out = run('finish', { file: r.file }, { env, cwd, spawnFn, fingerprint: () => 'f1' }) as { spawned: boolean; resumePrompt: string };
+  const calls: { c: string; a: string[]; o: { env: Record<string, string>; shell: boolean; cwd: string } }[] = [];
+  const stdinData: string[] = [];
+  const spawnFn = (c: string, a: string[], o: unknown) => (calls.push({ c, a, o: o as never }), { pid: 1, unref() {}, stdin: { end: (d: string) => stdinData.push(d) } });
+  const claudePath = path.resolve('/usr/bin/claude');
+  let out = run('finish', { file: r.file }, { env, cwd, spawnFn, claudePath, fingerprint: () => 'f1' }) as { spawned: boolean; resumePrompt: string; resumeFile: string };
   assert.equal(out.spawned, true);
+  assert.equal(out.resumeFile, r.file.replace(/\.md$/, '.resume.md'));
+  assert.equal(fs.readFileSync(out.resumeFile, 'utf8').trim(), out.resumePrompt);
   assert.equal(calls.length, 1);
-  assert.match(calls[0].a[1], /Continue the previous session/);
-  assert.equal(calls[0].a[1], out.resumePrompt);
+  assert.deepEqual(calls[0].a, ['-p']);
+  assert.equal(calls[0].o.shell, false);
+  assert.equal(calls[0].o.cwd, cwd);
+  assert.match(stdinData[0], /Continue the previous session/);
   const chainVal = calls[0].o.env[CHAIN_ENV];
   assert.match(chainVal, /:1$/);
   // the child (depth 1) finishing again hits maxChain=2
-  out = run('finish', { file: r.file }, { env: { ...env, [CHAIN_ENV]: chainVal }, cwd, spawnFn, fingerprint: () => 'f2' }) as never;
+  out = run('finish', { file: r.file }, { env: { ...env, [CHAIN_ENV]: chainVal }, cwd, spawnFn, claudePath, fingerprint: () => 'f2' }) as never;
   assert.equal(out.spawned, false);
+  assert.equal(calls.length, 1);
+  // no safe executable: no spawn, manual command reported
+  const noExe = run('finish', { file: r.file }, { env, cwd, spawnFn, claudePath: null, fingerprint: () => 'f9' }) as { spawned: boolean; reason: string; manualCommand: string };
+  assert.equal(noExe.spawned, false);
+  assert.match(noExe.reason, /run manually/);
+  assert.match(noExe.manualCommand, /job\.resume\.md/);
   assert.equal(calls.length, 1);
   // disabled
   const off = handoffRepo({ continue: false });
   const r2 = run('resolve', { slug: 'j' }, { env: off.env, cwd: off.cwd }) as { file: string };
   write(r2.file, 'x');
-  assert.equal((run('finish', { file: r2.file }, { env: off.env, cwd: off.cwd, spawnFn }) as { spawned: boolean }).spawned, false);
+  assert.equal((run('finish', { file: r2.file }, { env: off.env, cwd: off.cwd, spawnFn, claudePath }) as { spawned: boolean }).spawned, false);
   assert.equal(calls.length, 1);
   assert.throws(() => run('finish', { file: path.join(cwd, 'elsewhere.md') }, { env, cwd, spawnFn }));
+});
+
+test('remind reaches Claude on the next prompt once, without blocking', () => {
+  const state = emptyState();
+  const stop = ev({ pct: 75, state }).output as Record<string, unknown>;
+  assert.ok(stop.systemMessage);
+  assert.equal(stop.decision, undefined);
+  const next = ev({ pct: 76, state, event: 'UserPromptSubmit' }).output as { hookSpecificOutput: { additionalContext: string } };
+  assert.match(next.hookSpecificOutput.additionalContext, /Claude: in your next reply/);
+  assert.equal(ev({ pct: 77, state, event: 'UserPromptSubmit' }).output, null);
+  assert.equal(ev({ pct: 78, state }).output, null);
+});
+
+test('default contextWindow is 1,000,000', () => {
+  assert.equal(DEFAULTS.contextWindow, 1000000);
+  assert.equal(contextWindowFor(DEFAULTS, 'any-model'), 1000000);
 });
 
 test('resume prompt references files', () => assert.match(buildResumePrompt('/a.md', '/_shared.md'), /\/a\.md.*\/_shared\.md/));
@@ -184,7 +232,7 @@ test('CLI resolve + index + status', () => {
   assert.throws(() => run('resolve', { slug: '../bad' }, { env, cwd }));
   run('index', { slug: 'x1', title: 'T', status: 'done' }, { env, cwd });
   assert.match(fs.readFileSync(path.join(r.dir, 'INDEX.md'), 'utf8'), /\[x1\.md\]/);
-  const t = transcript(root, [assistant(100000)]);
+  const t = transcript(root, [assistant(500000)]);
   const s = run('status', { transcript: t }, { env, cwd }) as { usage: { percent: number } };
   assert.equal(s.usage.percent, 50);
   assert.throws(() => run('nope', {}, { env, cwd }));

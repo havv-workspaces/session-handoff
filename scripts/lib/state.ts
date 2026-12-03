@@ -7,6 +7,7 @@ export interface SessionState {
   ts: number;
   fired: { remind?: number; auto?: number };
   last?: { pct: number; tokens: number; ts: number };
+  pending?: string; // remind text to hand to Claude on the next UserPromptSubmit (numbers only)
 }
 export interface ChainState {
   ts: number;
