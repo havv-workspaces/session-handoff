@@ -29,6 +29,9 @@ Giới hạn bản chất: hook KHÔNG thể tự gõ `/compact` hay `/clear`. "
 | Đo % | (input + cache_read + cache_creation) của dòng assistant chính mới nhất (bỏ `isSidechain`) / contextWindow | Theo yêu cầu. contextWindow là số hoặc bảng `{ "<chuỗi con của model>": n, "default": n }`. |
 | Đọc transcript | Đọc đuôi 256 KiB, tăng gấp đôi tới 16 MiB nếu chưa thấy usage | File tới hàng chục MB. |
 | Trạng thái | `~/.claude/session-handoff/state.json` (đổi bằng env `SESSION_HANDOFF_STATE_DIR`) | Ngoài repo, không bị commit. Dọn mục > 14 ngày, tối đa 200 phiên. |
+| Spawn | argv cố định `['-p']`; prompt đọc từ `<slug>.resume.md`, ghi vào stdin; `shell:true` chỉ cho `claude.cmd` đã resolve + đường dẫn an toàn | Prompt không bao giờ đi qua argv/shell. Không resolve được -> không spawn, báo lệnh thủ công. |
+| Remind | Stop: `systemMessage` + lưu `pending`; UserPromptSubmit kế tiếp đưa `additionalContext` cho Claude, một lần | Claude chủ động đề xuất, không chặn Stop. |
+| contextWindow | mặc định 1000000 | User chọn; model 200K phải đặt 200000. |
 | Nối chuỗi | env `SESSION_HANDOFF_CHAIN=<chainId>:<depth>` truyền cho phiên con | Không cần đoán phiên con từ phía file. |
 | Dừng khi không tiến triển | Lưu dấu vân tay `git status --porcelain` + HEAD mỗi lần finish; nếu giống lần trước trong cùng chuỗi -> dừng | Đơn giản, không đọc nội dung hội thoại. |
 | Thư mục | `.claude/handoff/` mặc định; `handoffDir` đổi; `perSubmodule` ghi vào submodule, `_shared.md` ở root | Theo yêu cầu. |
@@ -41,7 +44,7 @@ Giới hạn bản chất: hook KHÔNG thể tự gõ `/compact` hay `/clear`. "
 2. Biến `${CLAUDE_PLUGIN_ROOT}` được mở rộng trong `hooks.json` (superpowers dùng cách này) và có thể không có trong SKILL.md.
 3. Đầu ra JSON `systemMessage`, `decision: block`, `hookSpecificOutput.additionalContext` được Claude Code xử lý như mô tả.
 4. Định dạng dòng transcript (`type: assistant`, `message.usage`, `message.model`, `isSidechain`, `timestamp`) — ĐÃ đối chiếu với một transcript thật trên máy dev Windows (chỉ xem tên khoá), nhưng định dạng có thể đổi theo phiên bản.
-5. `claude -p "<prompt>"` mở được phiên mới và tuân quyền mặc định; chưa chạy thật.
+5. `claude -p` đọc prompt từ stdin khi không có đối số, và mở phiên mới; chưa chạy thật.
 
 ## Tiêu chí hoàn thành (mỗi mục = ít nhất một test `node:test`, chạy offline)
 
@@ -54,6 +57,7 @@ Giới hạn bản chất: hook KHÔNG thể tự gõ `/compact` hay `/clear`. "
 - C7 Phát hiện gitnexus có/không (thư mục .gitnexus, PATH); không chạy khi off; không index root bị CLAUDE.md cấm; lệnh spawn đúng tham số.
 - C8 Cấu hình: ưu tiên project > user > mặc định; file hỏng/giá trị sai -> mặc định + cảnh báo, không crash.
 - C9 INDEX.md: tạo mới, thêm dòng, cập nhật dòng cùng slug (không nhân bản), escape ký tự bảng.
-- C10 Spawn phiên mới (mock): `shell: false`, prompt là phần tử mảng riêng (không nội suy vào lệnh), cwd đúng, env chain đúng, detached, `continue: false` thì không spawn.
+- C10 Spawn phiên mới (mock): argv cố định `-p` (không chứa văn bản sinh ra), prompt đi qua stdin, `shell:false` trừ `claude.cmd` có đường dẫn an toàn, đường dẫn lạ bị từ chối, cwd đúng, env chain đúng, detached, `continue: false` hoặc không resolve được thì không spawn; ghi `<slug>.resume.md`.
+- C13 Remind đến cả Claude ở lượt kế tiếp đúng một lần, không block.
 - C11 Cấu trúc plugin: manifest, tên skill = thư mục, hooks.json hợp lệ; `claude plugin validate` (chạy tay).
 - C12 `tsc --noEmit` xanh.

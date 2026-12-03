@@ -7,8 +7,8 @@ Plugin Claude Code: theo dõi % ngữ cảnh của phiên, khi chạm ngưỡng 
 ## Cách hoạt động
 
 - Hook `Stop` (và `UserPromptSubmit` dự phòng) chạy `scripts/hook.ts`: đọc đuôi transcript, tính `% = (input + cache_read + cache_creation) / contextWindow` của lần gọi assistant chính mới nhất. Chỉ đọc số liệu (`message.usage`, `model`, `timestamp`, `isSidechain`); không đọc, ghi hay log nội dung hội thoại.
-- `mode: remind` (mặc định): chạm `remindAt` (70%) -> thông báo cho người dùng, gợi ý compact hay clear kèm lý do.
-- `mode: auto`: chạm `autoAt` (85%) -> hook chỉ thị Claude chạy skill `handoff` ngay. Nếu `continue: true`, skill gọi `finish` để mở phiên mới bằng `claude -p`.
+- `mode: remind` (mặc định): chạm `remindAt` (70%) -> `systemMessage` cho người dùng (gợi ý compact hay clear kèm lý do); cùng lời nhắc được đưa vào ngữ cảnh của Claude ở lượt kế tiếp (`additionalContext` của UserPromptSubmit) để Claude chủ động đề xuất. Không chặn Stop; chỉ `auto` mới chặn.
+- `mode: auto`: chạm `autoAt` (85%) -> hook chỉ thị Claude chạy skill `handoff` ngay. Nếu `continue: true`, skill gọi `finish`: ghi resume prompt ra `<handoffDir>/<slug>.resume.md` rồi mở phiên mới bằng `claude -p` với argv cố định, prompt đọc từ file và truyền qua STDIN (không bao giờ nằm trong argv).
 - Mỗi ngưỡng chỉ kích hoạt một lần mỗi phiên (trạng thái ở `~/.claude/session-handoff/state.json`, tự dọn mục cũ).
 - Skills: `handoff` (lưu ngay, thủ công hoặc do hook chỉ thị), `handoff-status` (xem % hiện tại và cấu hình hiệu lực).
 
@@ -16,7 +16,7 @@ Plugin Claude Code: theo dõi % ngữ cảnh của phiên, khi chạm ngưỡng 
 
 - Hook KHÔNG thể tự gõ `/compact` hay `/clear`. "Tự clear" thực chất = lưu handoff rồi mở phiên mới và bỏ phiên cũ.
 - Phiên mới mở bằng `claude -p` chạy headless: không tương tác, không hiện trong khung chat hiện tại, không hỏi quyền. Vì vậy `continue` mặc định `false`; khi tắt, plugin chỉ đưa resume prompt để bạn dán vào phiên mới.
-- Trên Windows, chỉ spawn được `claude` dạng `.exe` (bản cài native). Nếu là shim `.cmd`/`.bat`, plugin từ chối spawn (tránh injection qua cmd.exe) và báo để bạn tiếp tục thủ công.
+- Windows: `claude.exe` được spawn thẳng (`shell:false`). Shim `claude.cmd` chỉ chạy qua `shell:true` khi argv hoàn toàn là hằng số (`-p`) và đường dẫn tuyệt đối đã resolve chỉ chứa ký tự an toàn (chữ, số, dấu cách, `_ . :  / -`). Không resolve được an toàn -> không spawn, báo file `.resume.md` và lệnh `claude -p < "<file>"` để bạn tự chạy.
 - Chưa kiểm chứng với Claude Code thật. Chỉ thử trên Windows.
 - Handoff chứa nội dung dẫn xuất từ hội thoại (quyết định, ràng buộc, đường dẫn). KHÔNG commit lên repo công khai. Mặc định `.claude/handoff/`: skill sẽ nhắc bạn thêm vào `.gitignore` (không tự sửa). Chủ repo dùng `docs/handoff` cần tự quyết việc ignore.
 
@@ -40,7 +40,7 @@ Thứ tự ưu tiên: `<project>/.claude/session-handoff.json` > `~/.claude/sess
 | `mode` | `remind` | `off` / `remind` / `auto` |
 | `remindAt` | `70` | % ngữ cảnh để nhắc (phải < `autoAt`) |
 | `autoAt` | `85` | % để chỉ thị Claude chạy `handoff` (mode `auto`) |
-| `contextWindow` | `200000` | Số token, hoặc bảng theo model: `{ "default": 200000, "opus": 1000000 }` (khớp chuỗi con, dài nhất thắng) |
+| `contextWindow` | `1000000` | Số token, hoặc bảng theo model: `{ "default": 1000000, "haiku": 200000 }` (khớp chuỗi con, dài nhất thắng) |
 | `maxChain` | `3` | Số phiên tối đa trong một chuỗi nối tiếp (phiên gốc tính 1) |
 | `continue` | `false` | Tự mở phiên mới (headless) sau handoff ở mode `auto` |
 | `handoffDir` | `.claude/handoff` | Thư mục handoff, tương đối, không có `..` |
@@ -50,7 +50,7 @@ Thứ tự ưu tiên: `<project>/.claude/session-handoff.json` > `~/.claude/sess
 
 Ví dụ của chủ repo: `{ "handoffDir": "docs/handoff", "perSubmodule": true, "mode": "auto" }`.
 
-Lưu ý `contextWindow`: model ngữ cảnh 1M token cần khai báo bảng, nếu không % sẽ bị tính theo 200000 và vượt 100%.
+Lưu ý `contextWindow`: mặc định 1.000.000 cho mọi model. Model 200K cần đặt `contextWindow: 200000` (hoặc bảng theo model), nếu không % sẽ thấp hơn thực tế và ngưỡng đến muộn.
 
 ## An toàn
 
@@ -65,7 +65,7 @@ Lưu ý `contextWindow`: model ngữ cảnh 1M token cần khai báo bảng, n�
 2. `${CLAUDE_PLUGIN_ROOT}` được mở rộng trong `hooks/hooks.json` (superpowers dùng cách này). Trong SKILL.md biến này có thể không mở rộng; skill đã có phương án đường dẫn tương đối và đường dẫn do hook đưa vào.
 3. Output JSON `systemMessage`, `decision: "block"` + `reason`, `hookSpecificOutput.additionalContext` được xử lý như thiết kế.
 4. Định dạng dòng transcript (đã đối chiếu tên khoá với một transcript thật trên máy dev, có thể đổi theo phiên bản).
-5. `claude -p "<prompt>"` mở được phiên mới ở thư mục repo; chưa chạy thật. Biến môi trường được con của `claude` (Bash tool) thừa kế, cần cho bộ đếm chuỗi.
+5. `claude -p` (không đối số) đọc prompt từ STDIN và mở phiên mới ở thư mục repo; chưa chạy thật. Biến môi trường được con của `claude` (Bash tool) thừa kế, cần cho bộ đếm chuỗi.
 6. `handoff-status` lấy transcript mới nhất của thư mục hiện tại, có thể sai khi mở nhiều phiên.
 
 ## Phát triển
