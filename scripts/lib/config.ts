@@ -29,7 +29,7 @@ export const DEFAULTS: Config = {
   contextWindow: 1000000,
   maxChain: 3,
   continue: false,
-  handoffDir: '.claude/handoff',
+  handoffDir: '~/.claude/session-handoff',
   perSubmodule: false,
   gitnexusIndex: 'off',
   language: 'auto',
@@ -37,6 +37,34 @@ export const DEFAULTS: Config = {
 
 export function claudeHome(env: NodeJS.ProcessEnv = process.env): string {
   return env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+}
+
+export type DirKind = 'home' | 'abs' | 'rel';
+
+export function dirKind(dir: string): DirKind {
+  if (dir === '~' || dir.startsWith('~/')) return 'home';
+  if (path.isAbsolute(dir) || /^[a-zA-Z]:(\/|$)/.test(dir) || dir.startsWith('/')) return 'abs';
+  return 'rel';
+}
+
+// Top-level system locations that must never receive handoff files (compared lowercase, drive stripped).
+const SYSTEM_TOP = new Set(['etc', 'bin', 'sbin', 'usr', 'lib', 'lib64', 'boot', 'dev', 'proc', 'sys', 'system', 'library', 'windows', 'program files', 'program files (x86)', 'programdata']);
+
+export function isSystemDir(dir: string): boolean {
+  const segs = dir.replace(/^[a-zA-Z]:/, '').split('/').filter(Boolean);
+  return segs.length < 2 || SYSTEM_TOP.has(segs[0].toLowerCase());
+}
+
+/** Returns the normalized handoffDir (forward slashes, no trailing slash) or an error. */
+export function normalizeHandoffDir(v: unknown): string | { error: string } {
+  if (typeof v !== 'string' || !v.trim()) return { error: 'must be a non-empty string' };
+  if (v.split(/[\\/]/).includes('..')) return { error: 'must not contain ".." segments' };
+  let d = v.trim().replace(/\\/g, '/').replace(/\/{2,}/g, '/');
+  if (d.length > 1) d = d.replace(/\/+$/, '');
+  const kind = dirKind(d);
+  if (kind === 'rel') d = d.replace(/^\.\//, '');
+  if (kind === 'abs' && isSystemDir(d)) return { error: 'must not be a system directory or a top-level directory' };
+  return d || { error: 'must be a non-empty string' };
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -88,10 +116,9 @@ export function validateConfig(raw: unknown, source: string): { value: Partial<C
     else bad('contextWindow', 'must be a number >= 1000 or a { "<model substring>": number } table');
   }
   if ('handoffDir' in raw) {
-    const v = raw.handoffDir;
-    if (typeof v === 'string' && v.trim() && !path.isAbsolute(v) && !/^[a-zA-Z]:/.test(v) && !v.split(/[\\/]/).includes('..')) {
-      value.handoffDir = v.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
-    } else bad('handoffDir', 'must be a relative path without ".."');
+    const r = normalizeHandoffDir(raw.handoffDir);
+    if (typeof r === 'string') value.handoffDir = r;
+    else bad('handoffDir', r.error);
   }
   return { value, warnings };
 }

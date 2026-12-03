@@ -149,7 +149,7 @@ test('resolve: project default, docs/handoff, perSubmodule, shared at root, outs
 
 test('gitignore suggestion only for .claude/ dirs not yet ignored', () => {
   const root = tmp();
-  const r = { baseRoot: root };
+  const r = { baseRoot: root, global: false };
   assert.equal(gitignoreSuggestion(r, { handoffDir: 'docs/handoff' }), null);
   assert.equal(gitignoreSuggestion(r, { handoffDir: '.claude/handoff' }), '.claude/handoff/');
   write(path.join(root, '.gitignore'), 'node_modules\n/.claude/handoff/\n');

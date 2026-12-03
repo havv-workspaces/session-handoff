@@ -36,7 +36,7 @@ export function transcript(dir: string, lines: string[], name = 't.jsonl'): stri
 
 /** A throwaway env that isolates config/state from the developer machine. */
 export function isolatedEnv(root: string): NodeJS.ProcessEnv {
-  return { PATH: process.env.PATH, CLAUDE_CONFIG_DIR: path.join(root, 'home'), SESSION_HANDOFF_STATE_DIR: path.join(root, 'state') };
+  return { PATH: process.env.PATH, CLAUDE_CONFIG_DIR: path.join(root, 'home'), HOME: path.join(root, 'userhome'), USERPROFILE: path.join(root, 'userhome'), SESSION_HANDOFF_STATE_DIR: path.join(root, 'state') };
 }
 
 export function readAllFiles(dir: string): string {

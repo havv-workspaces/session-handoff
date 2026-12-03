@@ -1,6 +1,8 @@
 // Resolves where handoff files go. Pure filesystem inspection, no git commands, OS independent.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { dirKind } from './config.ts';
 import type { Config } from './config.ts';
 
 export interface Resolved {
@@ -8,9 +10,11 @@ export interface Resolved {
   rootRepo: string; // outermost repo that lists scopeRoot as a submodule (== scopeRoot when none)
   isSubmodule: boolean;
   submodulePath?: string; // relative to rootRepo, posix separators
-  baseRoot: string; // repo that owns `dir`
+  baseRoot: string; // repo that owns `dir` (informational when global)
+  global: boolean; // handoffDir is ~ or absolute: files live outside the repo
+  projectSlug: string; // folder name of this repo/submodule inside a global handoffDir
   dir: string; // where handoff files and INDEX.md live
-  sharedFile: string; // _shared.md (always in the root repo handoff dir)
+  sharedFile: string; // _shared.md (always tied to the root repo)
   indexFile: string;
 }
 
@@ -33,7 +37,13 @@ export function submodulePaths(repo: string): string[] {
   }
 }
 
-export function resolveHandoff(cwd: string, config: Pick<Config, 'handoffDir' | 'perSubmodule'>): Resolved {
+/** Filesystem-safe folder name: unsafe characters become '-'. */
+export function safeSlug(s: string): string {
+  const out = s.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[.-]+/, '').replace(/-+$/, '');
+  return out || 'project';
+}
+
+export function resolveHandoff(cwd: string, config: Pick<Config, 'handoffDir' | 'perSubmodule'>, home: string = os.homedir()): Resolved {
   const scopeRoot = findGitRoot(cwd) ?? path.resolve(cwd);
   let rootRepo = scopeRoot;
   let submodulePath: string | undefined;
@@ -45,25 +55,42 @@ export function resolveHandoff(cwd: string, config: Pick<Config, 'handoffDir' | 
     submodulePath = submodulePath ? `${rel}/${submodulePath}` : rel;
     rootRepo = parent;
   }
-  const baseRoot = config.perSubmodule ? scopeRoot : rootRepo;
-  const sub = config.handoffDir.split('/');
-  const dir = path.join(baseRoot, ...sub);
+  const kind = dirKind(config.handoffDir);
+  const rootSlug = safeSlug(path.basename(rootRepo));
+  const projectSlug = submodulePath ? safeSlug(submodulePath) : rootSlug;
+  let dir: string;
+  let sharedFile: string;
+  let baseRoot: string;
+  if (kind === 'rel') {
+    baseRoot = config.perSubmodule ? scopeRoot : rootRepo;
+    const sub = config.handoffDir.split('/');
+    dir = path.join(baseRoot, ...sub);
+    sharedFile = path.join(rootRepo, ...sub, '_shared.md');
+  } else {
+    // global directory: one folder per project so projects never mix; perSubmodule is irrelevant here
+    const g = kind === 'home' ? path.join(home, ...config.handoffDir.slice(1).split('/').filter(Boolean)) : path.resolve(config.handoffDir);
+    baseRoot = scopeRoot;
+    dir = path.join(g, projectSlug);
+    sharedFile = path.join(g, rootSlug, '_shared.md');
+  }
   return {
     scopeRoot,
     rootRepo,
     isSubmodule: rootRepo !== scopeRoot,
     submodulePath,
     baseRoot,
+    global: kind !== 'rel',
+    projectSlug,
     dir,
-    sharedFile: path.join(rootRepo, ...sub, '_shared.md'),
+    sharedFile,
     indexFile: path.join(dir, 'INDEX.md'),
   };
 }
 
-/** Suggested .gitignore line when handoffDir is inside .claude/ and no .gitignore line at baseRoot seems to cover it. */
-export function gitignoreSuggestion(r: Pick<Resolved, 'baseRoot'>, config: Pick<Config, 'handoffDir'>): string | null {
+/** Suggested .gitignore line when a repo-relative handoffDir is inside .claude/ and no .gitignore line seems to cover it. */
+export function gitignoreSuggestion(r: Pick<Resolved, 'baseRoot' | 'global'>, config: Pick<Config, 'handoffDir'>): string | null {
   const rel = config.handoffDir;
-  if (!rel.startsWith('.claude/')) return null;
+  if (r.global || !rel.startsWith('.claude/')) return null;
   let lines: string[] = [];
   try {
     lines = fs.readFileSync(path.join(r.baseRoot, '.gitignore'), 'utf8').split(/\r?\n/);

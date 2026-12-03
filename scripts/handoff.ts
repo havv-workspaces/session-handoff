@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { buildResumePrompt, buildSpawnSpec, checkExecutable, currentChain, decideContinue, gitFingerprint, launch, resolveClaude } from './lib/chain.ts';
 import type { FingerprintFn, SpawnFn } from './lib/chain.ts';
-import { claudeHome, contextWindowFor, loadConfig } from './lib/config.ts';
+import { claudeHome, contextWindowFor, loadConfig, normalizeHandoffDir } from './lib/config.ts';
 import { runGitnexusIndex } from './lib/gitnexus.ts';
 import { SLUG, updateIndex } from './lib/indexmd.ts';
 import { gitignoreSuggestion, resolveHandoff } from './lib/paths.ts';
@@ -53,7 +53,13 @@ export function run(cmd: string, args: Args, deps: Deps = {}): unknown {
   const cwd = deps.cwd ?? process.cwd();
   const projectDir = env.CLAUDE_PROJECT_DIR || cwd;
   const { config, warnings, sources } = loadConfig(projectDir, env);
-  const r = resolveHandoff(cwd, config);
+  if (args.dir !== undefined) {
+    // --dir overrides handoffDir for this run, through the same validation as the config file
+    const d = normalizeHandoffDir(args.dir);
+    if (typeof d !== 'string') throw new Error(`invalid --dir: ${d.error}`);
+    config.handoffDir = d;
+  }
+  const r = resolveHandoff(cwd, config, env.HOME || env.USERPROFILE || undefined);
 
   switch (cmd) {
     case 'resolve': {
@@ -69,6 +75,8 @@ export function run(cmd: string, args: Args, deps: Deps = {}): unknown {
         scopeRoot: r.scopeRoot,
         rootRepo: r.rootRepo,
         isSubmodule: r.isSubmodule,
+        global: r.global,
+        projectSlug: r.projectSlug,
         submodulePath: r.submodulePath ?? null,
         language: config.language,
         gitignoreSuggestion: gitignoreSuggestion(r, config),
