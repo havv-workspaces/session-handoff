@@ -47,3 +47,10 @@
 - Không commit secret; dùng `.env` (đã ignore) và cập nhật `.env.example` khi thêm biến.
 - Validate mọi input từ ngoài (stdin hook, file cấu hình, transcript).
 - Handoff chứa nội dung dẫn xuất từ hội thoại: không commit lên repo công khai (xem README).
+
+# Session handoff
+
+- Khi chạy Claude Code trong repo này và dùng skill `handoff` (plugin session-handoff), luôn truyền `--dir docs/handoff` cho mọi lệnh của skill để handoff của repo này nằm tại `docs/handoff/` trong chính repo này.
+- Điều liên quan nhiều repo/submodule ghi vào file chung `_shared.md` (xem hướng dẫn của skill), không ghi vào handoff riêng của repo.
+- `docs/handoff/` chứa nội dung dẫn xuất từ hội thoại: đọc lại trước khi commit; không đưa token, secret hay dữ liệu cá nhân vào.
+
