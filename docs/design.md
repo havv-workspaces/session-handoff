@@ -34,7 +34,7 @@ Giới hạn bản chất: hook KHÔNG thể tự gõ `/compact` hay `/clear`. "
 | contextWindow | mặc định 1000000 | User chọn; model 200K phải đặt 200000. |
 | Nối chuỗi | env `SESSION_HANDOFF_CHAIN=<chainId>:<depth>` truyền cho phiên con | Không cần đoán phiên con từ phía file. |
 | Dừng khi không tiến triển | Lưu dấu vân tay `git status --porcelain` + HEAD mỗi lần finish; nếu giống lần trước trong cùng chuỗi -> dừng | Đơn giản, không đọc nội dung hội thoại. |
-| Thư mục | `.claude/handoff/` mặc định; `handoffDir` đổi; `perSubmodule` ghi vào submodule, `_shared.md` ở root | Theo yêu cầu. |
+| Thư mục | Mặc định toàn cục `~/.claude/session-handoff/<projectSlug>/`, `_shared.md` ở `<dir>/<rootSlug>/`; `handoffDir` tuyệt đối/`~` cùng cách, tương đối tính từ repo (`perSubmodule` chỉ áp cho dạng này); `--dir` ghi đè một lần qua cùng kiểm tra; chặn `..` và thư mục hệ thống | User chốt; tránh lẫn project và tránh commit nhầm. Lưu ý `state.json` của hook nằm chung `~/.claude/session-handoff/`, tách bằng thư mục con theo project. |
 | Cấu hình | mặc định < `~/.claude/session-handoff.json` < `<project>/.claude/session-handoff.json`; kiểm tra tay | Lỗi -> dùng mặc định + cảnh báo trong output hook. Không zod để khỏi phụ thuộc runtime. |
 | GitNexus | `gitnexusIndex: off|auto`; auto chỉ khi phát hiện `.gitnexus/` hoặc `gitnexus` trong PATH | Spawn mảng tham số, timeout; không index root nếu CLAUDE.md root cấm. |
 
@@ -53,7 +53,9 @@ Giới hạn bản chất: hook KHÔNG thể tự gõ `/compact` hay `/clear`. "
 - C3 Ngưỡng một lần/phiên: remindAt bắn một lần, autoAt bắn một lần, phiên khác độc lập, dọn trạng thái cũ.
 - C4 Chế độ: off im lặng; remind đưa gợi ý compact/clear kèm lý do; auto đưa chỉ thị chạy skill handoff; `stop_hook_active` không chặn lần nữa.
 - C5 maxChain: depth từ env; vượt maxChain thì không spawn và có thông báo; dừng khi dấu vân tay không đổi.
-- C6 Resolve thư mục: project mặc định, `docs/handoff`, perSubmodule (qua .gitmodules), `_shared.md` ở root, cwd ở root, ngoài repo git.
+- C14 Thư mục toàn cục: `~`, tuyệt đối, slug theo submodule, `_shared.md` ở root slug, `--dir`, chặn `..`/thư mục hệ thống.
+- C15 Schema cấu hình khớp 1-1 với validator (test chéo bằng ajv, devDependency).
+- C6 Resolve thư mục: project (tương đối), `docs/handoff`, perSubmodule (qua .gitmodules), `_shared.md` ở root, cwd ở root, ngoài repo git.
 - C7 Phát hiện gitnexus có/không (thư mục .gitnexus, PATH); không chạy khi off; không index root bị CLAUDE.md cấm; lệnh spawn đúng tham số.
 - C8 Cấu hình: ưu tiên project > user > mặc định; file hỏng/giá trị sai -> mặc định + cảnh báo, không crash.
 - C9 INDEX.md: tạo mới, thêm dòng, cập nhật dòng cùng slug (không nhân bản), escape ký tự bảng.

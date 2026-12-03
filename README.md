@@ -18,7 +18,7 @@ Plugin Claude Code: theo dõi % ngữ cảnh của phiên, khi chạm ngưỡng 
 - Phiên mới mở bằng `claude -p` chạy headless: không tương tác, không hiện trong khung chat hiện tại, không hỏi quyền. Vì vậy `continue` mặc định `false`; khi tắt, plugin chỉ đưa resume prompt để bạn dán vào phiên mới.
 - Windows: `claude.exe` được spawn thẳng (`shell:false`). Shim `claude.cmd` chỉ chạy qua `shell:true` khi argv hoàn toàn là hằng số (`-p`) và đường dẫn tuyệt đối đã resolve chỉ chứa ký tự an toàn (chữ, số, dấu cách, `_ . :  / -`). Không resolve được an toàn -> không spawn, báo file `.resume.md` và lệnh `claude -p < "<file>"` để bạn tự chạy.
 - Chưa kiểm chứng với Claude Code thật. Chỉ thử trên Windows.
-- Handoff chứa nội dung dẫn xuất từ hội thoại (quyết định, ràng buộc, đường dẫn). KHÔNG commit lên repo công khai. Mặc định `.claude/handoff/`: skill sẽ nhắc bạn thêm vào `.gitignore` (không tự sửa). Chủ repo dùng `docs/handoff` cần tự quyết việc ignore.
+- Handoff chứa nội dung dẫn xuất từ hội thoại (quyết định, ràng buộc, đường dẫn). KHÔNG commit lên repo công khai. Mặc định lưu ở thư mục toàn cục `~/.claude/session-handoff/` (ngoài repo, không lo commit nhầm). Nếu bạn đặt `handoffDir` tương đối trong `.claude/`, skill sẽ nhắc thêm vào `.gitignore` (không tự sửa); với `docs/handoff` bạn tự quyết việc ignore.
 
 ## Cài đặt
 
@@ -43,12 +43,12 @@ Thứ tự ưu tiên: `<project>/.claude/session-handoff.json` > `~/.claude/sess
 | `contextWindow` | `1000000` | Số token, hoặc bảng theo model: `{ "default": 1000000, "haiku": 200000 }` (khớp chuỗi con, dài nhất thắng) |
 | `maxChain` | `3` | Số phiên tối đa trong một chuỗi nối tiếp (phiên gốc tính 1) |
 | `continue` | `false` | Tự mở phiên mới (headless) sau handoff ở mode `auto` |
-| `handoffDir` | `.claude/handoff` | Thư mục handoff, tương đối, không có `..` |
-| `perSubmodule` | `false` | Trong submodule: ghi vào `<submodule>/<handoffDir>`; `_shared.md` luôn ở thư mục handoff của repo gốc |
+| `handoffDir` | `~/.claude/session-handoff` | Nơi lưu handoff. `~`/tuyệt đối = toàn cục: lưu ở `<handoffDir>/<projectSlug>/` (ví dụ `node-apps-agentdeck`), `_shared.md` ở `<handoffDir>/<tên-repo-gốc>/`. Tương đối = tính từ gốc repo. Không có `..`, không phải thư mục hệ thống |
+| `perSubmodule` | `false` | Chỉ với `handoffDir` tương đối: trong submodule ghi vào `<submodule>/<handoffDir>`; `_shared.md` ở repo gốc |
 | `gitnexusIndex` | `off` | `auto`: chạy `gitnexus analyze` khi phát hiện user dùng GitNexus (có `.gitnexus/` hoặc lệnh trong PATH) |
 | `language` | `auto` | Ngôn ngữ nội dung handoff: `auto` (theo user), `vi`, `en` |
 
-Ví dụ của chủ repo: `{ "handoffDir": "docs/handoff", "perSubmodule": true, "mode": "auto" }`.
+Ví dụ của chủ repo: `{ "handoffDir": "docs/handoff", "perSubmodule": true, "mode": "auto" }`. Ghi đè một lần: `handoff.ts resolve --dir <đường dẫn>` (skill `handoff` tự truyền khi CLAUDE.md của repo chỉ định thư mục). Hợp đồng cấu hình đầy đủ: [docs/config.md](docs/config.md) và [schema/session-handoff.config.schema.json](schema/session-handoff.config.schema.json).
 
 Lưu ý `contextWindow`: mặc định 1.000.000 cho mọi model. Model 200K cần đặt `contextWindow: 200000` (hoặc bảng theo model), nếu không % sẽ thấp hơn thực tế và ngưỡng đến muộn.
 
@@ -77,7 +77,7 @@ corepack pnpm typecheck
 corepack pnpm validate     # cấu trúc plugin
 ```
 
-Tiêu chí hoàn thành: [docs/design.md](docs/design.md). Bố cục: `.claude-plugin/`, `hooks/`, `skills/`, `scripts/` (+`lib/`), `test/`, `docs/`.
+Tiêu chí hoàn thành: [docs/design.md](docs/design.md). Cấu hình: [docs/config.md](docs/config.md). Bố cục: `.claude-plugin/`, `hooks/`, `skills/`, `scripts/` (+`lib/`), `test/`, `docs/`.
 
 ## English summary
 

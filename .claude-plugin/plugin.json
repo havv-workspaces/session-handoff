@@ -1,7 +1,7 @@
 {
   "name": "session-handoff",
   "description": "Watches context usage of a Claude Code session, saves a structured handoff via a dedicated skill when a threshold is hit, suggests compact or clear, and generates a resume prompt for the next session",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": { "name": "vuvanha2906" },
   "keywords": ["context", "handoff", "compact", "hooks", "session"]
 }

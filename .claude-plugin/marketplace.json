@@ -6,7 +6,7 @@
     {
       "name": "session-handoff",
       "description": "Save a handoff and resume prompt when the context window fills up",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "source": "./"
     }
   ]

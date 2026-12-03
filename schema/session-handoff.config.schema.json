@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/schema/session-handoff.config.schema.json",
+  "title": "session-handoff configuration",
+  "description": "Contents of ~/.claude/session-handoff.json or <repo>/.claude/session-handoff.json. Precedence: defaults < user file < project file. Unknown keys are allowed and ignored by the reader. Invalid values are ignored (default used) and reported as a warning. Extra rules not expressible here: remindAt must be lower than autoAt (otherwise both reset to defaults); an absolute handoffDir must not be a system or top-level directory.",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "mode": {
+      "description": "off: do nothing. remind: tell user and Claude at remindAt. auto: also make Claude run the handoff skill at autoAt.",
+      "enum": ["off", "remind", "auto"],
+      "default": "remind"
+    },
+    "remindAt": {
+      "description": "Context percent that triggers the reminder. Must be lower than autoAt.",
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 100,
+      "default": 70
+    },
+    "autoAt": {
+      "description": "Context percent that triggers the handoff directive in mode auto.",
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 100,
+      "default": 85
+    },
+    "contextWindow": {
+      "description": "Context window size in tokens: one number for every model, or a table keyed by model-name substring (longest match wins, key \"default\" is the fallback).",
+      "default": 1000000,
+      "oneOf": [
+        { "type": "number", "minimum": 1000 },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": { "type": "number", "minimum": 1000 }
+        }
+      ]
+    },
+    "maxChain": {
+      "description": "Maximum number of sessions in one continuation chain, original session included.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 20,
+      "default": 3
+    },
+    "continue": {
+      "description": "In mode auto, start the next session headless (claude -p) after the handoff.",
+      "type": "boolean",
+      "default": false
+    },
+    "handoffDir": {
+      "description": "Where handoffs are stored. '~' or '~/...' (home) or an absolute path: global, files go to <dir>/<projectSlug>/ and _shared.md to <dir>/<rootSlug>/. A relative path is resolved from the repo (or submodule when perSubmodule is true). '..' segments are not allowed.",
+      "type": "string",
+      "pattern": "^(?!.*(?:^|[\\\\/])\\.\\.(?:[\\\\/]|$))\\s*\\S.*$",
+      "default": "~/.claude/session-handoff"
+    },
+    "perSubmodule": {
+      "description": "Relative handoffDir only: inside a submodule write to <submodule>/<handoffDir> and keep _shared.md in the root repo.",
+      "type": "boolean",
+      "default": false
+    },
+    "gitnexusIndex": {
+      "description": "auto: run 'gitnexus analyze' in the working repo after a handoff when GitNexus is detected (.gitnexus/ or on PATH).",
+      "enum": ["off", "auto"],
+      "default": "off"
+    },
+    "language": {
+      "description": "Language of handoff content: auto follows the user's language in the session.",
+      "enum": ["auto", "vi", "en"],
+      "default": "auto"
+    }
+  },
+  "examples": [
+    {},
+    { "mode": "auto", "autoAt": 80, "continue": true, "maxChain": 4 },
+    { "handoffDir": "docs/handoff", "perSubmodule": true },
+    { "contextWindow": { "default": 1000000, "haiku": 200000 } },
+    { "handoffDir": "~/.claude/session-handoff", "language": "vi", "someFutureKey": 1 }
+  ]
+}

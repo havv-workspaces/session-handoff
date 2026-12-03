@@ -1,0 +1,36 @@
+# Cấu hình session-handoff (hợp đồng cho công cụ khác)
+
+Công cụ khác (ví dụ trang cài đặt của agentdeck) có thể ghi file cấu hình theo schema
+[../schema/session-handoff.config.schema.json](../schema/session-handoff.config.schema.json) (JSON Schema 2020-12).
+
+## File và thứ tự ưu tiên
+
+mặc định < `~/.claude/session-handoff.json` (người dùng) < `<repo>/.claude/session-handoff.json` (project).
+Mỗi khoá được gộp riêng. `~` ở đây là thư mục `CLAUDE_CONFIG_DIR` nếu đặt, nếu không là `~/.claude`.
+File là JSON thuần (BOM được chấp nhận). Khoá lạ được bỏ qua (reader chỉ cảnh báo). Giá trị sai bị bỏ, dùng mặc định, và cảnh báo hiện trong output của hook; không bao giờ crash.
+
+## Khoá
+
+| Khoá | Kiểu / khoảng | Mặc định | Ghi chú |
+|---|---|---|---|
+| `mode` | `off` \| `remind` \| `auto` | `remind` | |
+| `remindAt` | số, (0,100] | `70` | phải < `autoAt`, nếu không cả hai về mặc định |
+| `autoAt` | số, (0,100] | `85` | |
+| `contextWindow` | số >= 1000, hoặc bảng `{ "<chuỗi con model>": số >= 1000 }` (không rỗng) | `1000000` | khoá `default` là dự phòng của bảng; chuỗi dài nhất thắng |
+| `maxChain` | số nguyên 1..20 | `3` | số phiên tối đa trong chuỗi, tính cả phiên gốc |
+| `continue` | boolean | `false` | tự mở phiên headless khi `mode: auto` |
+| `handoffDir` | chuỗi không rỗng, không có đoạn `..` | `~/.claude/session-handoff` | xem dưới |
+| `perSubmodule` | boolean | `false` | chỉ có nghĩa với `handoffDir` tương đối |
+| `gitnexusIndex` | `off` \| `auto` | `off` | |
+| `language` | `auto` \| `vi` \| `en` | `auto` | |
+
+### handoffDir
+
+- `~` hoặc `~/...` (mở rộng bằng thư mục home, không qua shell) hoặc đường dẫn tuyệt đối: thư mục toàn cục. Handoff nằm ở `<handoffDir>/<projectSlug>/`; `INDEX.md` ở cùng đó; `_shared.md` ở `<handoffDir>/<rootSlug>/_shared.md`. `projectSlug` = đường dẫn submodule so với root (ký tự ngoài `[A-Za-z0-9._-]` thành `-`, ví dụ `node-apps-agentdeck`), hoặc tên thư mục repo khi không phải submodule; `rootSlug` = tên thư mục repo gốc.
+- Tương đối: tính từ gốc repo; với `perSubmodule: true` trong submodule thì `<submodule>/<handoffDir>`, còn `_shared.md` ở root.
+- Đường dẫn tuyệt đối không được là thư mục hệ thống (`/etc`, `/usr`, `C:\Windows`, ...) hoặc thư mục cấp cao nhất (gốc ổ đĩa, `/home`).
+- CLI `resolve --dir <đường dẫn>` ghi đè khoá này cho một lần chạy, qua cùng kiểm tra.
+
+## Kiểm tra
+
+`test/schema.test.ts` kiểm tra schema và validator trong `scripts/lib/config.ts` cho cùng kết luận trên một bộ giá trị hợp lệ/không hợp lệ (dùng ajv, chỉ là devDependency).
