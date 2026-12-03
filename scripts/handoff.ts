@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { buildResumePrompt, buildSpawnSpec, checkExecutable, currentChain, decideContinue, gitFingerprint, launch, resolveClaude } from './lib/chain.ts';
 import type { FingerprintFn, SpawnFn } from './lib/chain.ts';
+import { defaultWhich, openTerminal, terminalOpener, writeLauncher } from './lib/continue.ts';
 import { claudeHome, contextWindowFor, loadConfig, normalizeHandoffDir } from './lib/config.ts';
 import { runGitnexusIndex } from './lib/gitnexus.ts';
 import { SLUG, updateIndex } from './lib/indexmd.ts';
@@ -31,6 +32,21 @@ export interface Deps {
   claudePath?: string | null;
   platform?: NodeJS.Platform;
   fingerprint?: FingerprintFn;
+  which?: (name: string) => string | null;
+}
+
+/** Newest <slug>.next.log in the handoff dir (log of a headless continuation), or null. */
+export function latestLog(dir: string): string | null {
+  try {
+    const logs = fs
+      .readdirSync(dir)
+      .filter((f) => f.endsWith('.next.log'))
+      .map((f) => ({ f: path.join(dir, f), t: fs.statSync(path.join(dir, f)).mtimeMs }))
+      .sort((a, b) => b.t - a.t);
+    return logs[0]?.f ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /** Newest transcript of this cwd under ~/.claude/projects (approximation of "the current session"). */
@@ -102,6 +118,7 @@ export function run(cmd: string, args: Args, deps: Deps = {}): unknown {
         warnings,
         resolved: { dir: r.dir, sharedFile: r.sharedFile, scopeRoot: r.scopeRoot, rootRepo: r.rootRepo },
         chain: currentChain(env),
+        latestLog: latestLog(r.dir),
         note: 'transcript is the newest one for this directory unless --transcript is given',
       };
     }
@@ -117,16 +134,44 @@ export function run(cmd: string, args: Args, deps: Deps = {}): unknown {
       const resumePrompt = buildResumePrompt(file, r.sharedFile);
       const resumeFile = file.replace(/\.md$/, '.resume.md');
       fs.writeFileSync(resumeFile, resumePrompt + '\n');
-      const manual = 'claude -p < "' + resumeFile + '"';
-      const base = { decision: d.action, reason: d.reason, chainId: d.chain.chainId, depth: d.chain.depth, resumePrompt, resumeFile, manualCommand: manual, spawned: false };
-      if (d.action !== 'spawn') return base;
+      const manual = `claude -p < "${resumeFile}"`;
       const platform = deps.platform ?? process.platform;
+      const which = deps.which ?? defaultWhich(env, platform);
+      // a launcher is always written, so the user can double-click it even when continue is off or blocked
+      const lau = writeLauncher(file, { platform, cwd: r.scopeRoot, resumeFile, chain: d.action === 'spawn' ? d.chain : null, nextDepth: d.nextDepth });
+      const base = {
+        decision: d.action,
+        reason: d.reason,
+        chainId: d.chain.chainId,
+        depth: d.chain.depth,
+        resumePrompt,
+        resumeFile,
+        manualCommand: manual,
+        launcherFile: lau.file,
+        logFile: null as string | null,
+        continueMode: config.continueMode,
+        spawned: false,
+      };
+      if (d.action !== 'spawn') return base;
+      if (config.continueMode === 'terminal') {
+        if (!lau.file) return { ...base, reason: `${lau.reason}; run manually: ${manual}` };
+        const opener = terminalOpener(platform, lau.file, which, env);
+        if (!opener) return { ...base, reason: `no terminal opener found; open the launcher yourself: ${lau.file}` };
+        const res = openTerminal(opener, deps.spawnFn);
+        return { ...base, spawned: res.started, reason: res.started ? 'interactive terminal opened with the launcher' : `${res.reason ?? 'open failed'}; open the launcher yourself: ${lau.file}` };
+      }
       const claude = deps.claudePath !== undefined ? deps.claudePath : resolveClaude(env, platform);
       const exe = checkExecutable(claude, platform);
-      if (!exe || !claude) return { ...base, reason: 'no safe claude executable resolved; run manually: ' + manual };
-      const spec = buildSpawnSpec({ cwd: r.scopeRoot, promptText: fs.readFileSync(resumeFile, 'utf8'), chain: d.chain, nextDepth: d.nextDepth, command: claude, shell: exe.shell, env });
+      if (!exe || !claude) return { ...base, reason: `no safe claude executable resolved; run manually: ${manual}` };
+      const logFile = file.replace(/\.md$/, '.next.log');
+      const spec = buildSpawnSpec({ cwd: r.scopeRoot, promptText: fs.readFileSync(resumeFile, 'utf8'), chain: d.chain, nextDepth: d.nextDepth, command: claude, shell: exe.shell, env, logFile });
       const res = launch(spec, deps.spawnFn);
-      return { ...base, spawned: res.started, reason: res.started ? 'next session started headless (claude -p, prompt via stdin)' : (res.reason ?? 'spawn failed') + '; run manually: ' + manual };
+      return {
+        ...base,
+        logFile: res.started ? logFile : null,
+        spawned: res.started,
+        reason: res.started ? 'next session started headless (claude -p, prompt via stdin); output goes to logFile' : `${res.reason ?? 'spawn failed'}; run manually: ${manual}`,
+      };
     }
     default:
       throw new Error(`unknown command "${cmd}" (resolve|index|status|gitnexus|finish)`);

@@ -32,6 +32,7 @@ Giới hạn bản chất: hook KHÔNG thể tự gõ `/compact` hay `/clear`. "
 | Spawn | argv cố định `['-p']`; prompt đọc từ `<slug>.resume.md`, ghi vào stdin; `shell:true` chỉ cho `claude.cmd` đã resolve + đường dẫn an toàn | Prompt không bao giờ đi qua argv/shell. Không resolve được -> không spawn, báo lệnh thủ công. |
 | Remind | Stop: `systemMessage` + lưu `pending`; UserPromptSubmit kế tiếp đưa `additionalContext` cho Claude, một lần | Claude chủ động đề xuất, không chặn Stop. |
 | contextWindow | mặc định 1000000 | User chọn; model 200K phải đặt 200000. |
+| Log + terminal | headless ghi fd append vào `<slug>.next.log` (không bọc launcher Node nên không có mã thoát); terminal mode dùng launcher cố định + bộ mở OS | Đơn giản và đáng tin; prompt không đi qua argv/shell ở cả hai chế độ. |
 | Nối chuỗi | env `SESSION_HANDOFF_CHAIN=<chainId>:<depth>` truyền cho phiên con | Không cần đoán phiên con từ phía file. |
 | Dừng khi không tiến triển | Lưu dấu vân tay `git status --porcelain` + HEAD mỗi lần finish; nếu giống lần trước trong cùng chuỗi -> dừng | Đơn giản, không đọc nội dung hội thoại. |
 | Thư mục | Mặc định toàn cục `~/.claude/session-handoff/<projectSlug>/`, `_shared.md` ở `<dir>/<rootSlug>/`; `handoffDir` tuyệt đối/`~` cùng cách, tương đối tính từ repo (`perSubmodule` chỉ áp cho dạng này); `--dir` ghi đè một lần qua cùng kiểm tra; chặn `..` và thư mục hệ thống | User chốt; tránh lẫn project và tránh commit nhầm. Lưu ý `state.json` của hook nằm chung `~/.claude/session-handoff/`, tách bằng thư mục con theo project. |
@@ -44,7 +45,7 @@ Giới hạn bản chất: hook KHÔNG thể tự gõ `/compact` hay `/clear`. "
 2. Biến `${CLAUDE_PLUGIN_ROOT}` được mở rộng trong `hooks.json` (superpowers dùng cách này) và có thể không có trong SKILL.md.
 3. Đầu ra JSON `systemMessage`, `decision: block`, `hookSpecificOutput.additionalContext` được Claude Code xử lý như mô tả.
 4. Định dạng dòng transcript (`type: assistant`, `message.usage`, `message.model`, `isSidechain`, `timestamp`) — ĐÃ đối chiếu với một transcript thật trên máy dev Windows (chỉ xem tên khoá), nhưng định dạng có thể đổi theo phiên bản.
-5. `claude -p` đọc prompt từ stdin khi không có đối số, và mở phiên mới; chưa chạy thật.
+5. `claude -p` đọc prompt từ stdin: ĐÃ kiểm chứng bởi user (Windows, claude.exe). Chưa kiểm chứng: `claude '<prompt>'` (đối số vị trí) ở chế độ tương tác của launcher; bộ mở terminal macOS/Linux; `cmd /c start` trên mọi máy Windows.
 
 ## Tiêu chí hoàn thành (mỗi mục = ít nhất một test `node:test`, chạy offline)
 
@@ -53,6 +54,8 @@ Giới hạn bản chất: hook KHÔNG thể tự gõ `/compact` hay `/clear`. "
 - C3 Ngưỡng một lần/phiên: remindAt bắn một lần, autoAt bắn một lần, phiên khác độc lập, dọn trạng thái cũ.
 - C4 Chế độ: off im lặng; remind đưa gợi ý compact/clear kèm lý do; auto đưa chỉ thị chạy skill handoff; `stop_hook_active` không chặn lần nữa.
 - C5 maxChain: depth từ env; vượt maxChain thì không spawn và có thông báo; dừng khi dấu vân tay không đổi.
+- C16 Nhật ký phiên ngầm: stdout+stderr vào `<slug>.next.log` qua fd, header chỉ metadata (không prompt/env), xoay vòng 5 MB, `finish` in `logFile`, `handoff-status` in `latestLog`.
+- C17 Chế độ terminal: `continueMode` (schema + validator khớp), launcher theo OS với lệnh cố định và đường dẫn an toàn, bộ mở terminal theo OS (argv, không shell, có fallback, không có thì báo launcher), vẫn theo `maxChain`/chống vòng lặp, launcher luôn được ghi.
 - C14 Thư mục toàn cục: `~`, tuyệt đối, slug theo submodule, `_shared.md` ở root slug, `--dir`, chặn `..`/thư mục hệ thống.
 - C15 Schema cấu hình khớp 1-1 với validator (test chéo bằng ajv, devDependency).
 - C6 Resolve thư mục: project (tương đối), `docs/handoff`, perSubmodule (qua .gitmodules), `_shared.md` ở root, cwd ở root, ngoài repo git.

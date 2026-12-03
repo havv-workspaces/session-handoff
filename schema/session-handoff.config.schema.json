@@ -49,6 +49,11 @@
       "type": "boolean",
       "default": false
     },
+    "continueMode": {
+      "description": "How continue:true opens the next session. headless: background 'claude -p', no interaction, output logged to <slug>.next.log. terminal: open an interactive terminal window running a launcher script. Added in plugin 0.1.2 (optional key; older readers ignore it).",
+      "enum": ["headless", "terminal"],
+      "default": "headless"
+    },
     "handoffDir": {
       "description": "Where handoffs are stored. '~' or '~/...' (home) or an absolute path: global, files go to <dir>/<projectSlug>/ and _shared.md to <dir>/<rootSlug>/. A relative path is resolved from the repo (or submodule when perSubmodule is true). '..' segments are not allowed.",
       "type": "string",
@@ -74,6 +79,7 @@
   "examples": [
     {},
     { "mode": "auto", "autoAt": 80, "continue": true, "maxChain": 4 },
+    { "mode": "auto", "continue": true, "continueMode": "terminal" },
     { "handoffDir": "docs/handoff", "perSubmodule": true },
     { "contextWindow": { "default": 1000000, "haiku": 200000 } },
     { "handoffDir": "~/.claude/session-handoff", "language": "vi", "someFutureKey": 1 }

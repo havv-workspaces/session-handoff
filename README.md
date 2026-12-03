@@ -16,6 +16,8 @@ Plugin Claude Code: theo dõi % ngữ cảnh của phiên, khi chạm ngưỡng 
 
 - Hook KHÔNG thể tự gõ `/compact` hay `/clear`. "Tự clear" thực chất = lưu handoff rồi mở phiên mới và bỏ phiên cũ.
 - Phiên mới mở bằng `claude -p` chạy headless: không tương tác, không hiện trong khung chat hiện tại, không hỏi quyền. Vì vậy `continue` mặc định `false`; khi tắt, plugin chỉ đưa resume prompt để bạn dán vào phiên mới.
+- Nhật ký phiên ngầm: stdout+stderr của phiên headless được ghi vào `<slug>.next.log` cạnh handoff (dòng đầu: thời điểm, chainId, depth, cwd, lệnh cố định; không có prompt hay biến môi trường; xoay vòng ở 5 MB thành `.log.1`). Không ghi mã thoát. Log có thể chứa nội dung dẫn xuất từ hội thoại như handoff: không commit.
+- `continueMode: terminal`: `finish` luôn ghi launcher `<slug>.continue.cmd` (Windows) / `.command` (macOS) / `.sh` (Linux) chứa lệnh cố định chạy `claude` TƯƠNG TÁC trong thư mục repo với một prompt khởi đầu ngắn trỏ tới file `.resume.md`; mọi đường dẫn nhúng vào launcher phải chỉ có ký tự an toàn (không có & % ^ " ( ) $ ; ' ! hay dấu backtick), nếu không thì không tạo/mở launcher. Khi `continue: true` + `continueMode: terminal`, plugin mở launcher bằng terminal của hệ điều hành (Windows: `cmd /c start`; macOS: `open -a Terminal`; Linux: x-terminal-emulator, gnome-terminal, konsole, xterm). Không có bộ mở nào dùng được -> không spawn, báo đường dẫn launcher để bạn tự bấm đúp. Launcher luôn được ghi (kể cả `continue: false`) để bạn dùng thủ công.
 - Windows: `claude.exe` được spawn thẳng (`shell:false`). Shim `claude.cmd` chỉ chạy qua `shell:true` khi argv hoàn toàn là hằng số (`-p`) và đường dẫn tuyệt đối đã resolve chỉ chứa ký tự an toàn (chữ, số, dấu cách, `_ . :  / -`). Không resolve được an toàn -> không spawn, báo file `.resume.md` và lệnh `claude -p < "<file>"` để bạn tự chạy.
 - Chưa kiểm chứng với Claude Code thật. Chỉ thử trên Windows.
 - Handoff chứa nội dung dẫn xuất từ hội thoại (quyết định, ràng buộc, đường dẫn). KHÔNG commit lên repo công khai. Mặc định lưu ở thư mục toàn cục `~/.claude/session-handoff/` (ngoài repo, không lo commit nhầm). Nếu bạn đặt `handoffDir` tương đối trong `.claude/`, skill sẽ nhắc thêm vào `.gitignore` (không tự sửa); với `docs/handoff` bạn tự quyết việc ignore.
@@ -43,6 +45,7 @@ Thứ tự ưu tiên: `<project>/.claude/session-handoff.json` > `~/.claude/sess
 | `contextWindow` | `1000000` | Số token, hoặc bảng theo model: `{ "default": 1000000, "haiku": 200000 }` (khớp chuỗi con, dài nhất thắng) |
 | `maxChain` | `3` | Số phiên tối đa trong một chuỗi nối tiếp (phiên gốc tính 1) |
 | `continue` | `false` | Tự mở phiên mới (headless) sau handoff ở mode `auto` |
+| `continueMode` | `headless` | `headless` (nền, không tương tác, có log) hoặc `terminal` (mở cửa sổ terminal tương tác). Thêm ở 0.1.2 |
 | `handoffDir` | `~/.claude/session-handoff` | Nơi lưu handoff. `~`/tuyệt đối = toàn cục: lưu ở `<handoffDir>/<projectSlug>/` (ví dụ `node-apps-agentdeck`), `_shared.md` ở `<handoffDir>/<tên-repo-gốc>/`. Tương đối = tính từ gốc repo. Không có `..`, không phải thư mục hệ thống |
 | `perSubmodule` | `false` | Chỉ với `handoffDir` tương đối: trong submodule ghi vào `<submodule>/<handoffDir>`; `_shared.md` ở repo gốc |
 | `gitnexusIndex` | `off` | `auto`: chạy `gitnexus analyze` khi phát hiện user dùng GitNexus (có `.gitnexus/` hoặc lệnh trong PATH) |
@@ -65,7 +68,7 @@ Lưu ý `contextWindow`: mặc định 1.000.000 cho mọi model. Model 200K c�
 2. `${CLAUDE_PLUGIN_ROOT}` được mở rộng trong `hooks/hooks.json` (superpowers dùng cách này). Trong SKILL.md biến này có thể không mở rộng; skill đã có phương án đường dẫn tương đối và đường dẫn do hook đưa vào.
 3. Output JSON `systemMessage`, `decision: "block"` + `reason`, `hookSpecificOutput.additionalContext` được xử lý như thiết kế.
 4. Định dạng dòng transcript (đã đối chiếu tên khoá với một transcript thật trên máy dev, có thể đổi theo phiên bản).
-5. `claude -p` (không đối số) đọc prompt từ STDIN và mở phiên mới ở thư mục repo; chưa chạy thật. Biến môi trường được con của `claude` (Bash tool) thừa kế, cần cho bộ đếm chuỗi.
+5. `claude -p` đọc prompt từ STDIN: ĐÃ kiểm chứng bởi user (Windows, claude.exe). CHƯA kiểm chứng: `claude '<prompt>'` (prompt khởi đầu là đối số vị trí) ở chế độ tương tác của launcher; bộ mở terminal trên macOS/Linux; `gnome-terminal -- <launcher>`.
 6. `handoff-status` lấy transcript mới nhất của thư mục hiện tại, có thể sai khi mở nhiều phiên.
 
 ## Phát triển

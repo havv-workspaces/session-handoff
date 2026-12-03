@@ -18,6 +18,7 @@ const CASES: [string, unknown, boolean][] = [
   ['contextWindow', { default: 1000000, haiku: 200000 }, true], ['contextWindow', {}, false], ['contextWindow', { a: 5 }, false], ['contextWindow', { a: 'x' }, false], ['contextWindow', [1000], false],
   ['maxChain', 1, true], ['maxChain', 20, true], ['maxChain', 0, false], ['maxChain', 21, false], ['maxChain', 2.5, false], ['maxChain', '3', false],
   ['continue', true, true], ['continue', false, true], ['continue', 'yes', false], ['continue', 1, false],
+  ['continueMode', 'headless', true], ['continueMode', 'terminal', true], ['continueMode', 'window', false], ['continueMode', true, false],
   ['handoffDir', 'docs/handoff', true], ['handoffDir', '~/.claude/session-handoff', true], ['handoffDir', '~', true], ['handoffDir', 'C:\\data\\handoff\\x', true], ['handoffDir', '/opt/data/handoff', true],
   ['handoffDir', '', false], ['handoffDir', '   ', false], ['handoffDir', '../evil', false], ['handoffDir', 'a/../b', false], ['handoffDir', 'a\\..\\b', false], ['handoffDir', '~/..', false], ['handoffDir', 5, false], ['handoffDir', 'a..b/c', true],
   ['perSubmodule', true, true], ['perSubmodule', false, true], ['perSubmodule', 'true', false],

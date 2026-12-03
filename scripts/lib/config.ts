@@ -14,6 +14,7 @@ export interface Config {
   contextWindow: ContextWindow;
   maxChain: number;
   continue: boolean;
+  continueMode: 'headless' | 'terminal';
   handoffDir: string;
   perSubmodule: boolean;
   gitnexusIndex: 'off' | 'auto';
@@ -29,6 +30,7 @@ export const DEFAULTS: Config = {
   contextWindow: 1000000,
   maxChain: 3,
   continue: false,
+  continueMode: 'headless',
   handoffDir: '~/.claude/session-handoff',
   perSubmodule: false,
   gitnexusIndex: 'off',
@@ -78,7 +80,7 @@ export function validateConfig(raw: unknown, source: string): { value: Partial<C
   const known = new Set(Object.keys(DEFAULTS));
   for (const k of Object.keys(raw)) if (!known.has(k)) warnings.push(`${source}: unknown key "${k}" ignored`);
 
-  const oneOf = <T extends string>(k: 'mode' | 'gitnexusIndex' | 'language', allowed: readonly T[]) => {
+  const oneOf = <T extends string>(k: 'mode' | 'gitnexusIndex' | 'language' | 'continueMode', allowed: readonly T[]) => {
     if (!(k in raw)) return;
     if (typeof raw[k] === 'string' && (allowed as readonly string[]).includes(raw[k] as string)) (value as Record<string, unknown>)[k] = raw[k];
     else bad(k, `must be one of ${allowed.join('|')}`);
@@ -98,6 +100,7 @@ export function validateConfig(raw: unknown, source: string): { value: Partial<C
   oneOf('mode', ['off', 'remind', 'auto'] as const);
   oneOf('gitnexusIndex', ['off', 'auto'] as const);
   oneOf('language', ['auto', 'vi', 'en'] as const);
+  oneOf('continueMode', ['headless', 'terminal'] as const);
   pct('remindAt');
   pct('autoAt');
   bool('continue');

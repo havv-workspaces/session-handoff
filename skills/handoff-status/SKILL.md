@@ -11,4 +11,5 @@ description: Use when the user asks how full the context window is, what the ses
    - Effective config (`config`), where it came from (`configSources`; empty means defaults), and any `warnings`.
    - Where handoffs are written (`resolved.dir`, `resolved.sharedFile`).
 3. Note that the transcript is the newest one for this directory, so with several sessions open the number may belong to another one.
+   If `latestLog` is a path, mention it: it is the output log of the newest headless continuation session (it may contain conversation-derived content).
 4. If the percentage is at or above `remindAt`, suggest running the `handoff` skill.

@@ -1,5 +1,6 @@
 // Chained sessions: depth tracking, safety limits and spawning of the next headless session.
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import type { ChildProcess, SpawnOptions } from 'node:child_process';
@@ -63,11 +64,18 @@ export interface SpawnSpec {
   args: string[]; // constant, never contains generated text
   stdinText: string; // the resume prompt, delivered through stdin
   options: SpawnOptions;
+  logFile?: string; // child stdout+stderr are appended here
+  logHeader?: string; // first lines of the log: metadata only, never the prompt or the environment
 }
+
+export const MAX_LOG_BYTES = 5 * 1024 * 1024;
 
 // Characters allowed in an executable path that may be run through a shell (.cmd/.bat shim on Windows).
 const SHELL_SAFE_PATH = /^[A-Za-z0-9 _.:\\/-]+$/;
 const CLAUDE_ARGS = ['-p'];
+
+/** True when a path has no shell/batch metacharacters (& % ^ " ( ) ` $ ; ' ! ...), so it can sit inside a quoted line. */
+export const isSafePath = (p: string): boolean => SHELL_SAFE_PATH.test(p);
 
 /** Decides how an already-resolved claude executable may be started. null = refuse. */
 export function checkExecutable(command: string | null, platform: NodeJS.Platform = process.platform): { shell: boolean; reason?: string } | null {
@@ -79,8 +87,10 @@ export function checkExecutable(command: string | null, platform: NodeJS.Platfor
   return { shell: false };
 }
 
-export function buildSpawnSpec(o: { cwd: string; promptText: string; chain: ChainInfo; nextDepth: number; command: string; shell?: boolean; env?: NodeJS.ProcessEnv }): SpawnSpec {
+export function buildSpawnSpec(o: { cwd: string; promptText: string; chain: ChainInfo; nextDepth: number; command: string; shell?: boolean; env?: NodeJS.ProcessEnv; logFile?: string; now?: Date }): SpawnSpec {
   return {
+    logFile: o.logFile,
+    logHeader: `[session-handoff] ${(o.now ?? new Date()).toISOString()} chainId=${o.chain.chainId} depth=${o.nextDepth} cwd=${o.cwd} command=${o.command} ${CLAUDE_ARGS.join(' ')} (prompt via stdin)\n`,
     command: o.shell ? '"' + o.command + '"' : o.command, // quoted only for the shell case; path was validated by checkExecutable
     args: [...CLAUDE_ARGS],
     stdinText: o.promptText, // prompt travels via stdin: no shell or argv parsing ever sees it
@@ -98,15 +108,34 @@ export function buildSpawnSpec(o: { cwd: string; promptText: string; chain: Chai
 export type SpawnedChild = Pick<ChildProcess, 'unref' | 'pid'> & { stdin?: { end(data: string): unknown; on?: (ev: string, cb: () => void) => unknown } | null };
 export type SpawnFn = (command: string, args: string[], options: SpawnOptions) => SpawnedChild;
 
-export function launch(spec: SpawnSpec, spawnFn: SpawnFn = spawn as unknown as SpawnFn): { started: boolean; reason?: string; pid?: number } {
+/** Keeps the log bounded: a log over the limit is moved to <file>.1 (replacing an older .1) before appending. */
+export function rotateLog(file: string, max = MAX_LOG_BYTES): void {
   try {
-    const child = spawnFn(spec.command, spec.args, spec.options);
+    if (fs.statSync(file).size > max) fs.renameSync(file, `${file}.1`);
+  } catch {
+    /* no log yet */
+  }
+}
+
+export function launch(spec: SpawnSpec, spawnFn: SpawnFn = spawn as unknown as SpawnFn): { started: boolean; reason?: string; pid?: number } {
+  let fd: number | undefined;
+  try {
+    const options = { ...spec.options };
+    if (spec.logFile) {
+      rotateLog(spec.logFile);
+      fs.appendFileSync(spec.logFile, spec.logHeader ?? '');
+      fd = fs.openSync(spec.logFile, 'a');
+      options.stdio = ['pipe', fd, fd];
+    }
+    const child = spawnFn(spec.command, spec.args, options);
     child.stdin?.on?.('error', () => {}); // child may exit before reading
     child.stdin?.end(spec.stdinText);
     child.unref();
     return { started: true, pid: child.pid };
   } catch (e) {
     return { started: false, reason: (e as Error).message };
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd); // the child keeps its own duplicate
   }
 }
 
