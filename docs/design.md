@@ -66,3 +66,13 @@ Giới hạn bản chất: hook KHÔNG thể tự gõ `/compact` hay `/clear`. "
 - C13 Remind đến cả Claude ở lượt kế tiếp đúng một lần, không block.
 - C11 Cấu trúc plugin: manifest, tên skill = thư mục, hooks.json hợp lệ; `claude plugin validate` (chạy tay).
 - C12 `tsc --noEmit` xanh.
+
+## Bổ sung 0.1.3: hook giữa lượt và lưới an toàn
+
+- Hook thêm: `PostToolUse` (matcher `*`), `PreCompact`, `SessionEnd`, cùng script `hook.ts`. Không thêm khoá cấu hình mới; hành vi theo `mode` (`off` tắt tất cả).
+- PostToolUse rẻ: throttle 5 s VÀ 20 KB tăng thêm của transcript (mốc `check` theo phiên trong state), vẫn chỉ đọc đuôi; chỉ inject `additionalContext` (không chặn được).
+- Snapshot cơ học: `session-<id>-<stamp>.snapshot.md` cạnh handoff, chỉ khi không có handoff mới hơn 30 phút; giữ 5; SessionEnd chỉ khi % >= remindAt hoặc có thay đổi chưa commit.
+- C18 PostToolUse: throttle (thời gian và dung lượng), bắn một lần/ngưỡng dùng chung bộ nhớ với Stop/UserPromptSubmit, auto chỉ thị "hoàn tất bước hiện tại rồi chạy handoff" không block và Stop không bắn trùng, remind khác auto, `mode: off` im lặng.
+- C19 Snapshot: không chứa SENTINEL (transcript, custom_instructions, reason) hay giá trị env; tối đa 50 tên file; retention 5; bị bỏ qua khi có handoff gần đây; đúng thư mục (global, perSubmodule); không có git vẫn ghi bản tối thiểu; PreCompact có systemMessage và không block; SessionEnd im lặng.
+- C20 Hook không bao giờ làm lỗi phiên: tiến trình luôn exit 0 khi lỗi nội bộ, stdin hỏng hoặc rỗng, thư mục state không ghi được.
+- Giả định chưa kiểm chứng thêm: PostToolUse hỗ trợ `additionalContext`; PreCompact/SessionEnd nhận `trigger`/`reason`; PreCompact hiển thị `systemMessage`.
