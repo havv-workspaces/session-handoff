@@ -9,6 +9,7 @@ import { claudeHome, contextWindowFor, loadConfig, normalizeHandoffDir } from '.
 import { runGitnexusIndex } from './lib/gitnexus.ts';
 import { SLUG, updateIndex } from './lib/indexmd.ts';
 import { gitignoreSuggestion, resolveHandoff } from './lib/paths.ts';
+import { latestSnapshot } from './lib/snapshot.ts';
 import { loadState, saveState, stateFile } from './lib/state.ts';
 import { readLatestUsage } from './lib/usage.ts';
 
@@ -119,6 +120,7 @@ export function run(cmd: string, args: Args, deps: Deps = {}): unknown {
         resolved: { dir: r.dir, sharedFile: r.sharedFile, scopeRoot: r.scopeRoot, rootRepo: r.rootRepo },
         chain: currentChain(env),
         latestLog: latestLog(r.dir),
+        latestSnapshot: latestSnapshot(r.dir),
         note: 'transcript is the newest one for this directory unless --transcript is given',
       };
     }

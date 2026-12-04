@@ -79,7 +79,9 @@ export function evaluate(o: {
     const limit = depth + 1 >= config.maxChain;
     message =
       `[session-handoff] Context is at ${stats}, at or above autoAt=${config.autoAt}%. ` +
-      `Run the \`handoff\` skill NOW (scripts: ${cli}) to save the session memory before anything else. ` +
+      (event === 'PostToolUse'
+        ? `This turn is long and context is filling up: finish your current step, then run the \`handoff\` skill NOW (scripts: ${cli}) to save the session memory. `
+        : `Run the \`handoff\` skill NOW (scripts: ${cli}) to save the session memory before anything else. `) +
       (config.continue
         ? limit
           ? `Session ${depth + 1} of maxChain=${config.maxChain}: the chain limit is reached, so do NOT auto-continue; tell the user to continue manually with the resume prompt. `
@@ -100,6 +102,10 @@ export function evaluate(o: {
   if (!fired) return { output: null, pct };
   sess.fired[fired] = now;
 
+  if (event === 'PostToolUse') {
+    // PostToolUse cannot block: inject into Claude's context and tell the user too
+    return { fired, pct, output: { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: message }, systemMessage: `session-handoff: context at ${pct}%` } };
+  }
   if (event === 'UserPromptSubmit') {
     return { fired, pct, output: { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: message } } };
   }
