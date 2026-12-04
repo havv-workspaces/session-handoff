@@ -44,6 +44,20 @@
       "maximum": 20,
       "default": 3
     },
+    "archiveAfterDays": {
+      "description": "prune lists handoffs with status done older than this many days (and old snapshots, logs, resume prompts and launchers) as archive candidates. Added in plugin 0.2.0.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3650,
+      "default": 30
+    },
+    "maxHandoffTokens": {
+      "description": "Token budget for one handoff file (estimated as characters / 3.2). budget and prune warn above it. Added in plugin 0.2.0.",
+      "type": "integer",
+      "minimum": 500,
+      "maximum": 50000,
+      "default": 3000
+    },
     "continue": {
       "description": "In mode auto, start the next session headless (claude -p) after the handoff.",
       "type": "boolean",
@@ -80,6 +94,7 @@
     {},
     { "mode": "auto", "autoAt": 80, "continue": true, "maxChain": 4 },
     { "mode": "auto", "continue": true, "continueMode": "terminal" },
+    { "archiveAfterDays": 14, "maxHandoffTokens": 2000 },
     { "handoffDir": "docs/handoff", "perSubmodule": true },
     { "contextWindow": { "default": 1000000, "haiku": 200000 } },
     { "handoffDir": "~/.claude/session-handoff", "language": "vi", "someFutureKey": 1 }

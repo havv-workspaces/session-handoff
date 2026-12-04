@@ -54,8 +54,15 @@ export function decideContinue(o: { continue: boolean; maxChain: number; chain: 
   return { action: 'spawn', reason: 'ok', chain, nextDepth };
 }
 
-export function buildResumePrompt(handoffFile: string, sharedFile: string): string {
-  return `Continue the previous session. First read the handoff file ${handoffFile} and the shared handoff ${sharedFile} (if it exists), then follow the "Resume prompt" and "Next steps" sections. Do not redo work marked done.`;
+export function buildResumePrompt(handoffFile: string, sharedFile: string, cliPath?: string): string {
+  const stale = cliPath
+    ? ` Before relying on any decision, run \`node "${cliPath}" stale --file "${handoffFile}"\` (and for the shared file: \`stale --file "${sharedFile}"\`); treat every decision it flags as "needs re-verification before relying on it".`
+    : '';
+  return (
+    `Continue the previous session. First read the handoff file ${handoffFile} and the shared handoff ${sharedFile} (if it exists), then follow the "Resume prompt" and "Next steps" sections. Do not redo work marked done.` +
+    stale +
+    ' Rely only on decisions marked [active]; skip [superseded] and [rejected] ones except for their one-line summaries; do not read the archive/ folder.'
+  );
 }
 
 export interface SpawnSpec {

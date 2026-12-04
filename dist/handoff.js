@@ -37,8 +37,8 @@ __export(handoff_exports, {
   run: () => run
 });
 module.exports = __toCommonJS(handoff_exports);
-var import_node_fs10 = __toESM(require("node:fs"), 1);
-var import_node_path9 = __toESM(require("node:path"), 1);
+var import_node_fs11 = __toESM(require("node:fs"), 1);
+var import_node_path10 = __toESM(require("node:path"), 1);
 
 // scripts/lib/chain.ts
 var import_node_fs2 = __toESM(require("node:fs"), 1);
@@ -101,6 +101,28 @@ function runGitnexusIndex(o, spawnFn = (...a) => childProcess().spawnSync(...a))
   const ok = r.status === 0 && !r.error;
   return { ran: true, ok, target: o.scopeRoot, reason: ok ? void 0 : r.error ? r.error.message : `exit ${r.status}` };
 }
+function gitnexusDetectChanges(o, spawnFn = (...a) => childProcess().spawnSync(...a)) {
+  if (o.mode !== "auto" || !/^[0-9a-f]{7,40}$/.test(o.baseRef)) return null;
+  const env = o.env ?? process.env;
+  const platform = o.platform ?? process.platform;
+  const det = detectGitnexus(o.scopeRoot, env, platform);
+  if (!det.found) return null;
+  if (o.scopeRoot === o.rootRepo && rootForbidsIndex(o.rootRepo)) return null;
+  const exe = det.exe ?? whichExe("gitnexus", env, platform) ?? "gitnexus";
+  let cmd = exe;
+  let args = ["detect-changes", "--scope", "compare", "--base-ref", o.baseRef];
+  if (platform === "win32" && /\.(cmd|bat)$/i.test(exe)) {
+    cmd = env.ComSpec || "cmd.exe";
+    args = ["/d", "/s", "/c", exe, ...args];
+  }
+  try {
+    const r = spawnFn(cmd, args, { cwd: o.scopeRoot, shell: false, timeout: o.timeoutMs ?? 6e4, encoding: "utf8", windowsHide: true });
+    if (r.status !== 0 || r.error || typeof r.stdout !== "string") return null;
+    return r.stdout.trim().slice(0, 2e3) || null;
+  } catch {
+    return null;
+  }
+}
 
 // scripts/lib/chain.ts
 var CHAIN_ENV = "SESSION_HANDOFF_CHAIN";
@@ -130,8 +152,9 @@ function decideContinue(o) {
   if (unchanged) return stop("no repository changes since the previous handoff in this chain; stopping to avoid a loop");
   return { action: "spawn", reason: "ok", chain, nextDepth };
 }
-function buildResumePrompt(handoffFile, sharedFile) {
-  return `Continue the previous session. First read the handoff file ${handoffFile} and the shared handoff ${sharedFile} (if it exists), then follow the "Resume prompt" and "Next steps" sections. Do not redo work marked done.`;
+function buildResumePrompt(handoffFile, sharedFile, cliPath) {
+  const stale = cliPath ? ` Before relying on any decision, run \`node "${cliPath}" stale --file "${handoffFile}"\` (and for the shared file: \`stale --file "${sharedFile}"\`); treat every decision it flags as "needs re-verification before relying on it".` : "";
+  return `Continue the previous session. First read the handoff file ${handoffFile} and the shared handoff ${sharedFile} (if it exists), then follow the "Resume prompt" and "Next steps" sections. Do not redo work marked done.` + stale + " Rely only on decisions marked [active]; skip [superseded] and [rejected] ones except for their one-line summaries; do not read the archive/ folder.";
 }
 var MAX_LOG_BYTES = 5 * 1024 * 1024;
 var SHELL_SAFE_PATH = /^[A-Za-z0-9 _.:\\/-]+$/;
@@ -269,6 +292,8 @@ var DEFAULTS = {
   autoAt: 85,
   contextWindow: 1e6,
   maxChain: 3,
+  archiveAfterDays: 30,
+  maxHandoffTokens: 3e3,
   continue: false,
   continueMode: "headless",
   handoffDir: "~/.claude/session-handoff",
@@ -331,6 +356,14 @@ function validateConfig(raw, source) {
   pct("autoAt");
   bool("continue");
   bool("perSubmodule");
+  const intIn = (k, min, max) => {
+    if (!(k in raw)) return;
+    const v = raw[k];
+    if (typeof v === "number" && Number.isInteger(v) && v >= min && v <= max) value[k] = v;
+    else bad(k, `must be an integer ${min}..${max}`);
+  };
+  intIn("archiveAfterDays", 1, 3650);
+  intIn("maxHandoffTokens", 500, 5e4);
   if ("maxChain" in raw) {
     const v = raw.maxChain;
     if (typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 20) value.maxChain = v;
@@ -392,45 +425,349 @@ function contextWindowFor(config, model) {
   return cw.default ?? DEFAULTS.contextWindow;
 }
 
+// scripts/lib/decisions.ts
+var LINE = /^\s*-\s+([DS]\d+)\s+\[(active|superseded|rejected)\]\s+(\d{4}-\d{2}-\d{2})\s+\|\s+(.*?)\s*$/;
+var LINK = /^([a-z0-9][a-z0-9._-]{0,79}#)?[DS]\d+$/;
+var SHA = /^[0-9a-f]{7,40}$/;
+var SEP = " | ";
+var list = (v) => v.split(",").map((x) => x.trim()).filter(Boolean);
+function isSafeAnchor(p) {
+  return p.length > 0 && p.length <= 300 && !p.startsWith("-") && !p.startsWith("/") && !/^[a-zA-Z]:/.test(p) && !/[\u0000-\u001f]/.test(p) && !p.split(/[\\/]/).includes("..");
+}
+function parseDecisionLine(line) {
+  const m = LINE.exec(line);
+  if (!m) return null;
+  const [text, ...rest] = m[4].split(SEP);
+  const d = { id: m[1], status: m[2], date: m[3], text: text.trim(), supersedes: [], supersededBy: [], anchors: [], affects: [] };
+  for (const seg of rest) {
+    const i = seg.indexOf(":");
+    if (i < 0) continue;
+    const key = seg.slice(0, i).trim();
+    const val = seg.slice(i + 1).trim();
+    if (key === "why") d.why = val;
+    else if (key === "supersedes") d.supersedes = list(val).filter((x) => LINK.test(x));
+    else if (key === "superseded-by") d.supersededBy = list(val).filter((x) => LINK.test(x));
+    else if (key === "anchors") d.anchors = list(val).filter(isSafeAnchor);
+    else if (key === "head") d.head = SHA.test(val) ? val : void 0;
+    else if (key === "affects") d.affects = list(val);
+  }
+  return d;
+}
+function parseDecisions(text) {
+  const decisions = [];
+  for (const line of text.split(/\r?\n/)) {
+    const d = parseDecisionLine(line);
+    if (d) decisions.push(d);
+  }
+  return { structured: decisions.length > 0, decisions };
+}
+function activeAnchors(ds) {
+  return [...new Set(ds.filter((d) => d.status === "active").flatMap((d) => d.anchors))];
+}
+function fullySuperseded(p) {
+  return p.structured && p.decisions.every((d) => d.status !== "active");
+}
+
+// scripts/lib/hygiene.ts
+var import_node_fs6 = __toESM(require("node:fs"), 1);
+var import_node_path6 = __toESM(require("node:path"), 1);
+
 // scripts/lib/indexmd.ts
 var import_node_fs5 = __toESM(require("node:fs"), 1);
 var import_node_path5 = __toESM(require("node:path"), 1);
 var SLUG = /^[a-z0-9][a-z0-9._-]{0,79}$/;
-var HEADER = "# Handoff index\n\nGenerated by the handoff skill. One row per handoff; `_shared.md` (root) holds cross-cutting decisions.\n\n| Updated | Title | Status | File |\n|---|---|---|---|\n";
+var STATUSES = ["in-progress", "done", "blocked", "superseded", "archived"];
+var HEADER = "# Handoff index\n\nGenerated by the handoff skill. One row per handoff; `_shared.md` (root) holds cross-cutting decisions. Archived handoffs live in `archive/` and are not read by default.\n\n| Updated | Title | Status | Tags | Area | Anchors | File |\n|---|---|---|---|---|---|---|\n";
 var cell = (s, max) => s.replace(/[\r\n]+/g, " ").replace(/\|/g, "\\|").trim().slice(0, max);
 var stamp = (d) => d.toISOString().slice(0, 16).replace("T", " ") + "Z";
-function updateIndex(dir, e) {
-  if (!SLUG.test(e.slug)) throw new Error(`invalid slug "${e.slug}" (use [a-z0-9._-], max 80)`);
+var unescape = (s) => s.replace(/\\\|/g, "|").trim();
+function cleanTags(tags) {
+  return [...new Set((tags ?? []).map((t) => t.trim().toLowerCase()).filter((t) => /^[a-z0-9][a-z0-9._-]{0,29}$/.test(t)))].slice(0, 10);
+}
+function cleanArea(a) {
+  return (a ?? "").trim().replace(/[^A-Za-z0-9._/-]/g, "-").slice(0, 60);
+}
+function splitRow(line) {
+  const t = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+  return t.split(/(?<!\\)\|/).map(unescape);
+}
+function parseIndex(text) {
+  const rows = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim().startsWith("|")) continue;
+    const cells = splitRow(line);
+    const link = /^\[(.+?)\]\(((?:archive\/)?([a-z0-9][a-z0-9._-]*)\.md)\)$/.exec(cells[cells.length - 1] ?? "");
+    if (!link) continue;
+    const legacy = cells.length === 4;
+    rows.push({
+      updated: cells[0],
+      title: cells[1],
+      status: cells[2],
+      tags: legacy ? [] : cleanTags((cells[3] ?? "").split(",")),
+      area: legacy ? "" : cells[4] ?? "",
+      anchors: legacy ? 0 : Number(cells[5]) || 0,
+      slug: link[3],
+      file: link[2]
+    });
+  }
+  return rows;
+}
+var render = (r) => `| ${cell(r.updated, 30)} | ${cell(r.title, 120)} | ${cell(r.status, 30)} | ${cell(r.tags.join(","), 120)} | ${cell(r.area, 60)} | ${r.anchors} | [${r.slug}.md](${r.file}) |`;
+function readIndex(dir) {
+  try {
+    return parseIndex(import_node_fs5.default.readFileSync(import_node_path5.default.join(dir, "INDEX.md"), "utf8"));
+  } catch {
+    return [];
+  }
+}
+function writeIndex(dir, rows) {
   const file = import_node_path5.default.join(dir, "INDEX.md");
   import_node_fs5.default.mkdirSync(dir, { recursive: true });
-  let rows = [];
+  import_node_fs5.default.writeFileSync(file, HEADER + rows.map(render).join("\n") + (rows.length ? "\n" : ""));
+  return file;
+}
+function updateIndex(dir, e) {
+  if (!SLUG.test(e.slug)) throw new Error(`invalid slug "${e.slug}" (use [a-z0-9._-], max 80)`);
+  const rows = readIndex(dir);
+  const prev = rows.find((r) => r.slug === e.slug);
+  const row = {
+    updated: stamp(e.time ?? /* @__PURE__ */ new Date()),
+    title: e.title,
+    status: e.status,
+    tags: e.tags !== void 0 ? cleanTags(e.tags) : prev?.tags ?? [],
+    area: e.area !== void 0 ? cleanArea(e.area) : prev?.area ?? "",
+    anchors: e.anchors !== void 0 ? e.anchors : prev?.anchors ?? 0,
+    slug: e.slug,
+    file: `${e.slug}.md`
+  };
+  return writeIndex(dir, [row, ...rows.filter((r) => r.slug !== e.slug)]);
+}
+function patchIndex(dir, patches) {
+  const rows = readIndex(dir);
+  if (rows.length === 0) return null;
+  for (const p of patches) {
+    const r = rows.find((x) => x.slug === p.slug);
+    if (!r) continue;
+    if (p.status) r.status = p.status;
+    if (p.file) r.file = p.file;
+  }
+  return writeIndex(dir, rows);
+}
+
+// scripts/lib/hygiene.ts
+var estTokens = (chars) => Math.ceil(chars / 3.2);
+var SIDECAR = /\.(snapshot\.md|next\.log(\.1)?|resume\.md|continue\.(cmd|command|sh))$/;
+var DAY = 24 * 3600 * 1e3;
+function listHandoffs(dir) {
   try {
-    rows = import_node_fs5.default.readFileSync(file, "utf8").split(/\r?\n/).filter((l) => /^\|.*\|\s*\[.+\]\(.+\.md\)\s*\|\s*$/.test(l));
+    return import_node_fs6.default.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.endsWith(".md") && e.name !== "INDEX.md" && e.name !== "_shared.md" && !SIDECAR.test(e.name)).map((e) => e.name.slice(0, -3)).filter((s) => SLUG.test(s));
+  } catch {
+    return [];
+  }
+}
+var readText = (f) => {
+  try {
+    return import_node_fs6.default.readFileSync(f, "utf8");
+  } catch {
+    return "";
+  }
+};
+function budget(dir, sharedFile, maxTokens) {
+  const entries = listHandoffs(dir).map((slug) => {
+    const file = import_node_path6.default.join(dir, `${slug}.md`);
+    const text = readText(file);
+    const tokens = estTokens(text.length);
+    return { file, bytes: Buffer.byteLength(text), tokens, over: tokens > maxTokens };
+  });
+  let shared = null;
+  if (sharedFile && import_node_fs6.default.existsSync(sharedFile)) {
+    const text = readText(sharedFile);
+    const tokens = estTokens(text.length);
+    shared = { file: sharedFile, bytes: Buffer.byteLength(text), tokens, over: tokens > maxTokens };
+  }
+  const warnings = [...entries, ...shared ? [shared] : []].filter((e) => e.over).map((e) => `${import_node_path6.default.basename(e.file)} is about ${e.tokens} tokens (estimate), over maxHandoffTokens=${maxTokens}`);
+  return {
+    maxHandoffTokens: maxTokens,
+    note: "tokens are estimated as characters / 3.2",
+    handoffs: entries,
+    shared,
+    totalTokens: entries.reduce((n, e) => n + e.tokens, 0) + (shared?.tokens ?? 0),
+    warnings,
+    advice: warnings.length ? "Fold superseded/done items into one-line entries, then run `prune` (dry run) to see what can be archived." : null
+  };
+}
+function related(dir, q) {
+  const tags = cleanTags(q.tags);
+  const area = cleanArea(q.area);
+  const files = new Set(q.files ?? []);
+  const filtered = tags.length > 0 || area !== "" || files.size > 0;
+  const out = [];
+  for (const r of readIndex(dir)) {
+    if (r.status === "archived" || r.file.startsWith("archive/")) continue;
+    const reasons = [];
+    let score = 0;
+    const tagHit = r.tags.filter((t) => tags.includes(t));
+    if (tagHit.length) score += tagHit.length, reasons.push(`tags: ${tagHit.join(",")}`);
+    if (area && r.area && (r.area === area || r.area.startsWith(`${area}/`) || area.startsWith(`${r.area}/`))) score += 2, reasons.push(`area: ${r.area}`);
+    if (files.size) {
+      const anchors = activeAnchors(parseDecisions(readText(import_node_path6.default.join(dir, r.file))).decisions);
+      const hit = anchors.filter((a) => files.has(a));
+      if (hit.length) score += hit.length, reasons.push(`anchors: ${hit.slice(0, 5).join(",")}`);
+    }
+    if (!filtered || score > 0) out.push({ slug: r.slug, file: import_node_path6.default.join(dir, r.file), title: r.title, status: r.status, score, reasons });
+  }
+  return out.sort((a, b) => b.score - a.score);
+}
+var runGit = (cwd, args) => {
+  try {
+    const r = childProcess().spawnSync("git", args, { cwd, shell: false, encoding: "utf8", timeout: 2e4 });
+    return { ok: r.status === 0 && !r.error, stdout: r.stdout ?? "" };
+  } catch {
+    return { ok: false, stdout: "" };
+  }
+};
+function parseNameStatus(out) {
+  return out.split(/\r?\n/).filter(Boolean).map((l) => {
+    const parts = l.split("	");
+    return { change: parts[0], path: parts[parts.length - 1] };
+  });
+}
+function staleCheck(o) {
+  const git = o.git ?? runGit;
+  const items = [];
+  const unstructured = [];
+  const hints = /* @__PURE__ */ new Map();
+  for (const f of o.files) {
+    const parsed = parseDecisions(readText(f.file));
+    if (!parsed.structured) {
+      unstructured.push(f.file);
+      continue;
+    }
+    for (const d of parsed.decisions.filter((x) => x.status === "active")) {
+      const base = { file: f.file, id: d.id, text: d.text };
+      if (!d.head || d.anchors.length === 0) {
+        items.push({ ...base, status: "unverifiable", reason: "no anchor (policy or process decision): cannot be checked" });
+        continue;
+      }
+      const diff = git(f.cwd, ["diff", "--name-status", `${d.head}..HEAD`, "--", ...d.anchors]);
+      if (!diff.ok) {
+        items.push({ ...base, status: "unverifiable", reason: "cannot check: no git repository or the anchor head is unknown here" });
+        continue;
+      }
+      const changed = parseNameStatus(diff.stdout);
+      if (changed.length === 0) {
+        items.push({ ...base, status: "ok", reason: "anchor files unchanged since the anchor head" });
+        continue;
+      }
+      const item = { ...base, status: "maybe-stale", reason: "possibly stale: anchor files changed or were deleted since the decision was saved; verify before relying on it", changed };
+      if (o.hint) {
+        if (!hints.has(d.head)) hints.set(d.head, o.hint(d.head));
+        const h = hints.get(d.head);
+        if (h) item.hint = `GitNexus (a hint only, the index may be out of date): ${h}`;
+      }
+      items.push(item);
+    }
+  }
+  const count = (s) => items.filter((i) => i.status === s).length;
+  return {
+    items,
+    unstructured,
+    summary: { ok: count("ok"), maybeStale: count("maybe-stale"), unverifiable: count("unverifiable") },
+    note: "Anchors are a hint, not proof: a decision can be stale without any anchor file changing, and policy decisions have no anchor."
+  };
+}
+function rowTime(r, file) {
+  const m = r && /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})Z$/.exec(r.updated);
+  if (m) {
+    const t = Date.parse(`${m[1]}T${m[2]}:00Z`);
+    if (!Number.isNaN(t)) return t;
+  }
+  try {
+    return import_node_fs6.default.statSync(file).mtimeMs;
+  } catch {
+    return Date.now();
+  }
+}
+function uniqueDest(archiveDir, name, now) {
+  let dest = import_node_path6.default.join(archiveDir, name);
+  if (import_node_fs6.default.existsSync(dest)) dest = import_node_path6.default.join(archiveDir, `${new Date(now).toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z")}-${name}`);
+  let n = 1;
+  while (import_node_fs6.default.existsSync(dest)) dest = import_node_path6.default.join(archiveDir, `${n++}-${name}`);
+  return dest;
+}
+function prune(o) {
+  const now = o.now ?? Date.now();
+  const rows = readIndex(o.dir);
+  const byslug = new Map(rows.map((r) => [r.slug, r]));
+  const candidates = [];
+  const archivedSlugs = /* @__PURE__ */ new Set();
+  for (const slug of listHandoffs(o.dir)) {
+    const file = import_node_path6.default.join(o.dir, `${slug}.md`);
+    const row = byslug.get(slug);
+    const age = (now - rowTime(row, file)) / DAY;
+    const parsed = parseDecisions(readText(file));
+    if (row?.status === "done" && age >= o.archiveAfterDays) {
+      candidates.push({ file, kind: "done-old", reason: `status done, ${Math.floor(age)} days old (archiveAfterDays=${o.archiveAfterDays})`, action: "archive" });
+      archivedSlugs.add(slug);
+    } else if (row?.status === "superseded" || fullySuperseded(parsed)) {
+      candidates.push({ file, kind: "superseded", reason: row?.status === "superseded" ? "status superseded" : "every decision is superseded or rejected", action: "archive" });
+      archivedSlugs.add(slug);
+    } else {
+      const tokens = estTokens(readText(file).length);
+      if (tokens > o.maxHandoffTokens) candidates.push({ file, kind: "over-budget", reason: `about ${tokens} tokens (estimate) > maxHandoffTokens=${o.maxHandoffTokens}; fold resolved items instead of archiving`, action: "compact" });
+    }
+  }
+  try {
+    for (const e of import_node_fs6.default.readdirSync(o.dir, { withFileTypes: true })) {
+      if (!e.isFile() || !SIDECAR.test(e.name)) continue;
+      const file = import_node_path6.default.join(o.dir, e.name);
+      const parent = e.name.replace(SIDECAR, "");
+      if (archivedSlugs.has(parent)) {
+        candidates.push({ file, kind: "sidecar-of-archived", reason: `belongs to archived handoff ${parent}`, action: "archive" });
+        continue;
+      }
+      const age = (now - import_node_fs6.default.statSync(file).mtimeMs) / DAY;
+      if (age >= o.archiveAfterDays) candidates.push({ file, kind: "old-artifact", reason: `${Math.floor(age)} days old (archiveAfterDays=${o.archiveAfterDays})`, action: "archive" });
+    }
   } catch {
   }
-  const link = `[${e.slug}.md](${e.slug}.md)`;
-  rows = rows.filter((l) => !l.includes(`(${e.slug}.md)`));
-  rows.unshift(`| ${stamp(e.time ?? /* @__PURE__ */ new Date())} | ${cell(e.title, 120)} | ${cell(e.status, 30)} | ${link} |`);
-  import_node_fs5.default.writeFileSync(file, HEADER + rows.join("\n") + "\n");
-  return file;
+  const moved = [];
+  if (o.confirm) {
+    const archiveDir = import_node_path6.default.join(o.dir, "archive");
+    for (const c of candidates.filter((x) => x.action === "archive")) {
+      if (import_node_path6.default.dirname(c.file) !== import_node_path6.default.resolve(o.dir) && import_node_path6.default.dirname(c.file) !== o.dir) continue;
+      import_node_fs6.default.mkdirSync(archiveDir, { recursive: true });
+      const to = uniqueDest(archiveDir, import_node_path6.default.basename(c.file), now);
+      import_node_fs6.default.renameSync(c.file, to);
+      moved.push({ from: c.file, to });
+    }
+    const patches = moved.map((m) => ({ m, slug: import_node_path6.default.basename(m.from).replace(/\.md$/, "") })).filter((x) => archivedSlugs.has(x.slug) && import_node_path6.default.basename(x.m.from) === `${x.slug}.md`).map((x) => ({ slug: x.slug, status: "archived", file: `archive/${import_node_path6.default.basename(x.m.to)}` }));
+    if (patches.length) patchIndex(o.dir, patches);
+  }
+  return {
+    dryRun: !o.confirm,
+    note: o.confirm ? "Moved to archive/. Nothing was deleted; move files back to restore them." : "Dry run: nothing was moved. Re-run with --confirm to move the archive candidates into archive/. Nothing is ever deleted.",
+    candidates,
+    moved
+  };
 }
 
 // scripts/lib/paths.ts
-var import_node_fs6 = __toESM(require("node:fs"), 1);
+var import_node_fs7 = __toESM(require("node:fs"), 1);
 var import_node_os2 = __toESM(require("node:os"), 1);
-var import_node_path6 = __toESM(require("node:path"), 1);
+var import_node_path7 = __toESM(require("node:path"), 1);
 function findGitRoot(start) {
-  let d = import_node_path6.default.resolve(start);
+  let d = import_node_path7.default.resolve(start);
   for (; ; ) {
-    if (import_node_fs6.default.existsSync(import_node_path6.default.join(d, ".git"))) return d;
-    const up = import_node_path6.default.dirname(d);
+    if (import_node_fs7.default.existsSync(import_node_path7.default.join(d, ".git"))) return d;
+    const up = import_node_path7.default.dirname(d);
     if (up === d) return null;
     d = up;
   }
 }
 function submodulePaths(repo) {
   try {
-    const text = import_node_fs6.default.readFileSync(import_node_path6.default.join(repo, ".gitmodules"), "utf8");
+    const text = import_node_fs7.default.readFileSync(import_node_path7.default.join(repo, ".gitmodules"), "utf8");
     return [...text.matchAll(/^\s*path\s*=\s*(.+?)\s*$/gm)].map((m) => m[1].replace(/\\/g, "/").replace(/\/+$/, ""));
   } catch {
     return [];
@@ -441,19 +778,19 @@ function safeSlug(s) {
   return out || "project";
 }
 function resolveHandoff(cwd, config, home = import_node_os2.default.homedir()) {
-  const scopeRoot = findGitRoot(cwd) ?? import_node_path6.default.resolve(cwd);
+  const scopeRoot = findGitRoot(cwd) ?? import_node_path7.default.resolve(cwd);
   let rootRepo = scopeRoot;
   let submodulePath;
   for (; ; ) {
-    const parent = findGitRoot(import_node_path6.default.dirname(rootRepo));
+    const parent = findGitRoot(import_node_path7.default.dirname(rootRepo));
     if (!parent) break;
-    const rel = import_node_path6.default.relative(parent, rootRepo).split(import_node_path6.default.sep).join("/");
+    const rel = import_node_path7.default.relative(parent, rootRepo).split(import_node_path7.default.sep).join("/");
     if (!submodulePaths(parent).includes(rel)) break;
     submodulePath = submodulePath ? `${rel}/${submodulePath}` : rel;
     rootRepo = parent;
   }
   const kind = dirKind(config.handoffDir);
-  const rootSlug = safeSlug(import_node_path6.default.basename(rootRepo));
+  const rootSlug = safeSlug(import_node_path7.default.basename(rootRepo));
   const projectSlug = submodulePath ? safeSlug(submodulePath) : rootSlug;
   let dir;
   let sharedFile;
@@ -461,13 +798,13 @@ function resolveHandoff(cwd, config, home = import_node_os2.default.homedir()) {
   if (kind === "rel") {
     baseRoot = config.perSubmodule ? scopeRoot : rootRepo;
     const sub = config.handoffDir.split("/");
-    dir = import_node_path6.default.join(baseRoot, ...sub);
-    sharedFile = import_node_path6.default.join(rootRepo, ...sub, "_shared.md");
+    dir = import_node_path7.default.join(baseRoot, ...sub);
+    sharedFile = import_node_path7.default.join(rootRepo, ...sub, "_shared.md");
   } else {
-    const g = kind === "home" ? import_node_path6.default.join(home, ...config.handoffDir.slice(1).split("/").filter(Boolean)) : import_node_path6.default.resolve(config.handoffDir);
+    const g = kind === "home" ? import_node_path7.default.join(home, ...config.handoffDir.slice(1).split("/").filter(Boolean)) : import_node_path7.default.resolve(config.handoffDir);
     baseRoot = scopeRoot;
-    dir = import_node_path6.default.join(g, projectSlug);
-    sharedFile = import_node_path6.default.join(g, rootSlug, "_shared.md");
+    dir = import_node_path7.default.join(g, projectSlug);
+    sharedFile = import_node_path7.default.join(g, rootSlug, "_shared.md");
   }
   return {
     scopeRoot,
@@ -479,7 +816,7 @@ function resolveHandoff(cwd, config, home = import_node_os2.default.homedir()) {
     projectSlug,
     dir,
     sharedFile,
-    indexFile: import_node_path6.default.join(dir, "INDEX.md")
+    indexFile: import_node_path7.default.join(dir, "INDEX.md")
   };
 }
 function gitignoreSuggestion(r, config) {
@@ -487,7 +824,7 @@ function gitignoreSuggestion(r, config) {
   if (r.global || !rel.startsWith(".claude/")) return null;
   let lines = [];
   try {
-    lines = import_node_fs6.default.readFileSync(import_node_path6.default.join(r.baseRoot, ".gitignore"), "utf8").split(/\r?\n/);
+    lines = import_node_fs7.default.readFileSync(import_node_path7.default.join(r.baseRoot, ".gitignore"), "utf8").split(/\r?\n/);
   } catch {
   }
   const norm = (s) => s.trim().replace(/^\//, "").replace(/\/\*{0,2}$/, "");
@@ -496,11 +833,11 @@ function gitignoreSuggestion(r, config) {
 }
 
 // scripts/lib/snapshot.ts
-var import_node_fs8 = __toESM(require("node:fs"), 1);
-var import_node_path7 = __toESM(require("node:path"), 1);
+var import_node_fs9 = __toESM(require("node:fs"), 1);
+var import_node_path8 = __toESM(require("node:path"), 1);
 
 // scripts/lib/usage.ts
-var import_node_fs7 = __toESM(require("node:fs"), 1);
+var import_node_fs8 = __toESM(require("node:fs"), 1);
 var INITIAL = 256 * 1024;
 var MAX = 16 * 1024 * 1024;
 var num = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0;
@@ -521,17 +858,17 @@ function readLatestUsage(file, opts = {}) {
   let want = opts.initial ?? INITIAL;
   let fd;
   try {
-    fd = import_node_fs7.default.openSync(file, "r");
+    fd = import_node_fs8.default.openSync(file, "r");
   } catch {
     return null;
   }
   try {
-    const size = import_node_fs7.default.fstatSync(fd).size;
+    const size = import_node_fs8.default.fstatSync(fd).size;
     for (; ; ) {
       const len = Math.min(want, size);
       const start = size - len;
       const buf = Buffer.alloc(len);
-      import_node_fs7.default.readSync(fd, buf, 0, len, start);
+      import_node_fs8.default.readSync(fd, buf, 0, len, start);
       let lines = buf.toString("utf8").split("\n");
       if (start > 0) lines = lines.slice(1);
       for (let i = lines.length - 1; i >= 0; i--) {
@@ -552,7 +889,7 @@ function readLatestUsage(file, opts = {}) {
   } catch {
     return null;
   } finally {
-    import_node_fs7.default.closeSync(fd);
+    import_node_fs8.default.closeSync(fd);
   }
 }
 
@@ -561,7 +898,7 @@ var RECENT_MS = 30 * 60 * 1e3;
 var SNAP_SUFFIX = ".snapshot.md";
 function snapshotFiles(dir) {
   try {
-    return import_node_fs8.default.readdirSync(dir).filter((f) => f.endsWith(SNAP_SUFFIX)).map((f) => ({ f: import_node_path7.default.join(dir, f), t: import_node_fs8.default.statSync(import_node_path7.default.join(dir, f)).mtimeMs })).sort((a, b) => b.t - a.t || (a.f < b.f ? 1 : -1)).map((x) => x.f);
+    return import_node_fs9.default.readdirSync(dir).filter((f) => f.endsWith(SNAP_SUFFIX)).map((f) => ({ f: import_node_path8.default.join(dir, f), t: import_node_fs9.default.statSync(import_node_path8.default.join(dir, f)).mtimeMs })).sort((a, b) => b.t - a.t || (a.f < b.f ? 1 : -1)).map((x) => x.f);
   } catch {
     return [];
   }
@@ -569,20 +906,20 @@ function snapshotFiles(dir) {
 var latestSnapshot = (dir) => snapshotFiles(dir)[0] ?? null;
 
 // scripts/lib/state.ts
-var import_node_fs9 = __toESM(require("node:fs"), 1);
-var import_node_path8 = __toESM(require("node:path"), 1);
+var import_node_fs10 = __toESM(require("node:fs"), 1);
+var import_node_path9 = __toESM(require("node:path"), 1);
 var MAX_AGE_MS = 14 * 24 * 3600 * 1e3;
 var MAX_SESSIONS = 200;
 var SAFE_ID = /^[A-Za-z0-9_-]{1,100}$/;
 function stateFile(env = process.env) {
-  const dir = env.SESSION_HANDOFF_STATE_DIR || import_node_path8.default.join(claudeHome(env), "session-handoff");
-  return import_node_path8.default.join(dir, "state.json");
+  const dir = env.SESSION_HANDOFF_STATE_DIR || import_node_path9.default.join(claudeHome(env), "session-handoff");
+  return import_node_path9.default.join(dir, "state.json");
 }
 var empty = () => ({ sessions: /* @__PURE__ */ Object.create(null), chains: /* @__PURE__ */ Object.create(null) });
 function loadState(file) {
   const st = empty();
   try {
-    const raw = JSON.parse(import_node_fs9.default.readFileSync(file, "utf8"));
+    const raw = JSON.parse(import_node_fs10.default.readFileSync(file, "utf8"));
     for (const [k, v] of Object.entries(raw.sessions ?? {})) if (SAFE_ID.test(k)) st.sessions[k] = v;
     for (const [k, v] of Object.entries(raw.chains ?? {})) if (SAFE_ID.test(k)) st.chains[k] = v;
   } catch {
@@ -600,10 +937,10 @@ function pruneState(st, now = Date.now()) {
 }
 function saveState(file, st) {
   pruneState(st);
-  import_node_fs9.default.mkdirSync(import_node_path8.default.dirname(file), { recursive: true });
+  import_node_fs10.default.mkdirSync(import_node_path9.default.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
-  import_node_fs9.default.writeFileSync(tmp, JSON.stringify(st));
-  import_node_fs9.default.renameSync(tmp, file);
+  import_node_fs10.default.writeFileSync(tmp, JSON.stringify(st));
+  import_node_fs10.default.renameSync(tmp, file);
 }
 
 // scripts/handoff.ts
@@ -619,16 +956,16 @@ function parseArgs(argv) {
 }
 function latestLog(dir) {
   try {
-    const logs = import_node_fs10.default.readdirSync(dir).filter((f) => f.endsWith(".next.log")).map((f) => ({ f: import_node_path9.default.join(dir, f), t: import_node_fs10.default.statSync(import_node_path9.default.join(dir, f)).mtimeMs })).sort((a, b) => b.t - a.t);
+    const logs = import_node_fs11.default.readdirSync(dir).filter((f) => f.endsWith(".next.log")).map((f) => ({ f: import_node_path10.default.join(dir, f), t: import_node_fs11.default.statSync(import_node_path10.default.join(dir, f)).mtimeMs })).sort((a, b) => b.t - a.t);
     return logs[0]?.f ?? null;
   } catch {
     return null;
   }
 }
 function newestTranscript(cwd, env) {
-  const dir = import_node_path9.default.join(claudeHome(env), "projects", import_node_path9.default.resolve(cwd).replace(/[^a-zA-Z0-9]/g, "-"));
+  const dir = import_node_path10.default.join(claudeHome(env), "projects", import_node_path10.default.resolve(cwd).replace(/[^a-zA-Z0-9]/g, "-"));
   try {
-    const files = import_node_fs10.default.readdirSync(dir).filter((f) => f.endsWith(".jsonl")).map((f) => ({ f: import_node_path9.default.join(dir, f), t: import_node_fs10.default.statSync(import_node_path9.default.join(dir, f)).mtimeMs })).sort((a, b) => b.t - a.t);
+    const files = import_node_fs11.default.readdirSync(dir).filter((f) => f.endsWith(".jsonl")).map((f) => ({ f: import_node_path10.default.join(dir, f), t: import_node_fs11.default.statSync(import_node_path10.default.join(dir, f)).mtimeMs })).sort((a, b) => b.t - a.t);
     return files[0]?.f ?? null;
   } catch {
     return null;
@@ -648,13 +985,13 @@ function run(cmd, args, deps = {}) {
   switch (cmd) {
     case "resolve": {
       if (args.slug && !SLUG.test(args.slug)) throw new Error(`invalid slug "${args.slug}"`);
-      import_node_fs10.default.mkdirSync(r.dir, { recursive: true });
-      import_node_fs10.default.mkdirSync(import_node_path9.default.dirname(r.sharedFile), { recursive: true });
+      import_node_fs11.default.mkdirSync(r.dir, { recursive: true });
+      import_node_fs11.default.mkdirSync(import_node_path10.default.dirname(r.sharedFile), { recursive: true });
       return {
         dir: r.dir,
-        file: args.slug ? import_node_path9.default.join(r.dir, `${args.slug}.md`) : null,
+        file: args.slug ? import_node_path10.default.join(r.dir, `${args.slug}.md`) : null,
         sharedFile: r.sharedFile,
-        sharedExists: import_node_fs10.default.existsSync(r.sharedFile),
+        sharedExists: import_node_fs11.default.existsSync(r.sharedFile),
         indexFile: r.indexFile,
         scopeRoot: r.scopeRoot,
         rootRepo: r.rootRepo,
@@ -662,6 +999,7 @@ function run(cmd, args, deps = {}) {
         global: r.global,
         projectSlug: r.projectSlug,
         submodulePath: r.submodulePath ?? null,
+        head: (deps.git ?? runGit)(r.scopeRoot, ["rev-parse", "HEAD"]).stdout.trim() || null,
         language: config.language,
         gitignoreSuggestion: gitignoreSuggestion(r, config),
         warnings
@@ -669,8 +1007,51 @@ function run(cmd, args, deps = {}) {
     }
     case "index": {
       if (!args.slug || !args.title) throw new Error("index needs --slug and --title");
-      const file = updateIndex(r.dir, { slug: args.slug, title: args.title, status: args.status ?? "in-progress" });
+      if (!SLUG.test(args.slug)) throw new Error(`invalid slug "${args.slug}"`);
+      const status = args.status ?? "in-progress";
+      if (!STATUSES.includes(status)) throw new Error(`invalid --status "${status}" (${STATUSES.join("|")})`);
+      const hf = import_node_path10.default.join(r.dir, `${args.slug}.md`);
+      const anchors = import_node_fs11.default.existsSync(hf) ? activeAnchors(parseDecisions(import_node_fs11.default.readFileSync(hf, "utf8")).decisions).length : void 0;
+      const file = updateIndex(r.dir, {
+        slug: args.slug,
+        title: args.title,
+        status,
+        tags: args.tags !== void 0 ? args.tags.split(",") : void 0,
+        area: args.area,
+        anchors
+      });
       return { indexFile: file };
+    }
+    case "related": {
+      const list2 = (v) => v ? v.split(",").map((x) => x.trim()).filter(Boolean) : [];
+      return { dir: r.dir, related: related(r.dir, { tags: list2(args.tags), area: args.area, files: list2(args.files) }) };
+    }
+    case "budget":
+      return budget(r.dir, r.sharedFile, config.maxHandoffTokens);
+    case "prune":
+      return prune({ dir: r.dir, archiveAfterDays: config.archiveAfterDays, maxHandoffTokens: config.maxHandoffTokens, confirm: args.confirm === "true", now: deps.now });
+    case "stale": {
+      const files = [];
+      if (args.file) {
+        const f = SLUG.test(args.file) ? import_node_path10.default.join(r.dir, `${args.file}.md`) : import_node_path10.default.resolve(cwd, args.file);
+        const isShared = f === import_node_path10.default.resolve(r.sharedFile);
+        if (!isShared && import_node_path10.default.dirname(f) !== import_node_path10.default.resolve(r.dir)) throw new Error(`stale only reads files inside ${r.dir}`);
+        if (!import_node_fs11.default.existsSync(f)) throw new Error(`no such handoff file: ${f}`);
+        files.push({ file: f, cwd: isShared ? r.rootRepo : r.scopeRoot });
+      } else {
+        const rows = new Map(readIndex(r.dir).map((x) => [x.slug, x.status]));
+        for (const slug of listHandoffs(r.dir)) {
+          const st = rows.get(slug);
+          if (st === "done" || st === "superseded" || st === "archived") continue;
+          files.push({ file: import_node_path10.default.join(r.dir, `${slug}.md`), cwd: r.scopeRoot });
+        }
+        if (import_node_fs11.default.existsSync(r.sharedFile)) files.push({ file: r.sharedFile, cwd: r.rootRepo });
+      }
+      return staleCheck({
+        files,
+        git: deps.git,
+        hint: (head) => gitnexusDetectChanges({ mode: config.gitnexusIndex, scopeRoot: r.scopeRoot, rootRepo: r.rootRepo, baseRef: head, env }, deps.gitnexusSpawn)
+      });
     }
     case "gitnexus":
       return runGitnexusIndex({ mode: config.gitnexusIndex, scopeRoot: r.scopeRoot, rootRepo: r.rootRepo, env });
@@ -688,21 +1069,23 @@ function run(cmd, args, deps = {}) {
         chain: currentChain(env),
         latestLog: latestLog(r.dir),
         latestSnapshot: latestSnapshot(r.dir),
+        budget: (({ totalTokens, warnings: w, advice }) => ({ totalTokens, warnings: w, advice }))(budget(r.dir, r.sharedFile, config.maxHandoffTokens)),
         note: "transcript is the newest one for this directory unless --transcript is given"
       };
     }
     case "finish": {
       if (!args.file) throw new Error("finish needs --file <handoff file>");
-      const file = import_node_path9.default.resolve(cwd, args.file);
-      if (import_node_path9.default.dirname(file) !== import_node_path9.default.resolve(r.dir) || !import_node_fs10.default.existsSync(file)) throw new Error(`handoff file must exist inside ${r.dir}`);
+      const file = import_node_path10.default.resolve(cwd, args.file);
+      if (import_node_path10.default.dirname(file) !== import_node_path10.default.resolve(r.dir) || !import_node_fs11.default.existsSync(file)) throw new Error(`handoff file must exist inside ${r.dir}`);
       const stFile = stateFile(env);
       const state = loadState(stFile);
       const fingerprint = (deps.fingerprint ?? gitFingerprint)(r.scopeRoot);
       const d = decideContinue({ continue: config.continue, maxChain: config.maxChain, chain: currentChain(env), state, fingerprint });
       saveState(stFile, state);
-      const resumePrompt = buildResumePrompt(file, r.sharedFile);
+      const cliPath = import_node_path10.default.resolve(env.CLAUDE_PLUGIN_ROOT || import_node_path10.default.join(__dirname, ".."), "dist", "handoff.js");
+      const resumePrompt = buildResumePrompt(file, r.sharedFile, cliPath);
       const resumeFile = file.replace(/\.md$/, ".resume.md");
-      import_node_fs10.default.writeFileSync(resumeFile, resumePrompt + "\n");
+      import_node_fs11.default.writeFileSync(resumeFile, resumePrompt + "\n");
       const manual = `claude -p < "${resumeFile}"`;
       const platform = deps.platform ?? process.platform;
       const which = deps.which ?? defaultWhich(env, platform);
@@ -732,7 +1115,7 @@ function run(cmd, args, deps = {}) {
       const exe = checkExecutable(claude, platform);
       if (!exe || !claude) return { ...base, reason: `no safe claude executable resolved; run manually: ${manual}` };
       const logFile = file.replace(/\.md$/, ".next.log");
-      const spec = buildSpawnSpec({ cwd: r.scopeRoot, promptText: import_node_fs10.default.readFileSync(resumeFile, "utf8"), chain: d.chain, nextDepth: d.nextDepth, command: claude, shell: exe.shell, env, logFile });
+      const spec = buildSpawnSpec({ cwd: r.scopeRoot, promptText: import_node_fs11.default.readFileSync(resumeFile, "utf8"), chain: d.chain, nextDepth: d.nextDepth, command: claude, shell: exe.shell, env, logFile });
       const res = launch(spec, deps.spawnFn);
       return {
         ...base,
@@ -742,10 +1125,10 @@ function run(cmd, args, deps = {}) {
       };
     }
     default:
-      throw new Error(`unknown command "${cmd}" (resolve|index|status|gitnexus|finish)`);
+      throw new Error(`unknown command "${cmd}" (resolve|index|related|budget|prune|stale|status|gitnexus|finish)`);
   }
 }
-if (process.argv[1] && import_node_path9.default.resolve(process.argv[1]) === import_node_path9.default.resolve(__filename)) {
+if (process.argv[1] && import_node_path10.default.resolve(process.argv[1]) === import_node_path10.default.resolve(__filename)) {
   try {
     process.stdout.write(JSON.stringify(run(process.argv[2] ?? "", parseArgs(process.argv.slice(3))), null, 2) + "\n");
   } catch (e) {

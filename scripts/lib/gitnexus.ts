@@ -79,3 +79,34 @@ export function runGitnexusIndex(
   const ok = r.status === 0 && !r.error;
   return { ran: true, ok, target: o.scopeRoot, reason: ok ? undefined : r.error ? r.error.message : `exit ${r.status}` };
 }
+
+/**
+ * Best-effort `gitnexus detect-changes --scope compare --base-ref <sha>` (a HINT: the index may be out of date).
+ * Returns trimmed stdout, or null when GitNexus is off/undetected/forbidden or anything fails or times out.
+ */
+export function gitnexusDetectChanges(
+  o: { mode: 'off' | 'auto'; scopeRoot: string; rootRepo: string; baseRef: string; timeoutMs?: number; env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform },
+  spawnFn: SpawnSyncFn = ((...a: unknown[]) => (childProcess().spawnSync as (...x: unknown[]) => unknown)(...a)) as SpawnSyncFn,
+): string | null {
+  if (o.mode !== 'auto' || !/^[0-9a-f]{7,40}$/.test(o.baseRef)) return null;
+  const env = o.env ?? process.env;
+  const platform = o.platform ?? process.platform;
+  const det = detectGitnexus(o.scopeRoot, env, platform);
+  if (!det.found) return null;
+  if (o.scopeRoot === o.rootRepo && rootForbidsIndex(o.rootRepo)) return null;
+  const exe = det.exe ?? whichExe('gitnexus', env, platform) ?? 'gitnexus';
+  let cmd = exe;
+  let args = ['detect-changes', '--scope', 'compare', '--base-ref', o.baseRef];
+  if (platform === 'win32' && /\.(cmd|bat)$/i.test(exe)) {
+    // shim: every other argument is a fixed literal and baseRef is validated hex
+    cmd = env.ComSpec || 'cmd.exe';
+    args = ['/d', '/s', '/c', exe, ...args];
+  }
+  try {
+    const r = spawnFn(cmd, args, { cwd: o.scopeRoot, shell: false, timeout: o.timeoutMs ?? 60000, encoding: 'utf8', windowsHide: true });
+    if (r.status !== 0 || r.error || typeof r.stdout !== 'string') return null;
+    return r.stdout.trim().slice(0, 2000) || null;
+  } catch {
+    return null;
+  }
+}

@@ -19,6 +19,8 @@ File là JSON thuần (BOM được chấp nhận). Khoá lạ được bỏ qua
 | `contextWindow` | số >= 1000, hoặc bảng `{ "<chuỗi con model>": số >= 1000 }` (không rỗng) | `1000000` | khoá `default` là dự phòng của bảng; chuỗi dài nhất thắng |
 | `continueMode` | `headless` \| `terminal` | `headless` | cách `continue: true` mở phiên mới; khoá tuỳ chọn thêm ở 0.1.2 (MINOR của hợp đồng, reader cũ bỏ qua) |
 | `maxChain` | số nguyên 1..20 | `3` | số phiên tối đa trong chuỗi, tính cả phiên gốc |
+| `archiveAfterDays` | số nguyên 1..3650 | `30` | `prune` liệt kê handoff `done` quá số ngày này (và snapshot/log/resume/launcher cũ) làm ứng viên lưu trữ; thêm ở 0.2.0 |
+| `maxHandoffTokens` | số nguyên 500..50000 | `3000` | ngân sách token cho một handoff (ước lượng ký tự/3,2); `budget`/`prune` cảnh báo khi vượt; thêm ở 0.2.0 |
 | `continue` | boolean | `false` | tự mở phiên headless khi `mode: auto` |
 | `handoffDir` | chuỗi không rỗng, không có đoạn `..` | `~/.claude/session-handoff` | xem dưới |
 | `perSubmodule` | boolean | `false` | chỉ có nghĩa với `handoffDir` tương đối |

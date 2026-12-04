@@ -1,13 +1,17 @@
 // CLI used by the skills so Claude never invents paths. All output is JSON on stdout.
-// Usage: node scripts/handoff.ts <resolve|index|status|gitnexus|finish> [options]
+// Usage: node dist/handoff.js <resolve|index|related|budget|prune|stale|status|gitnexus|finish> [options]
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildResumePrompt, buildSpawnSpec, checkExecutable, currentChain, decideContinue, gitFingerprint, launch, resolveClaude } from './lib/chain.ts';
 import type { FingerprintFn, SpawnFn } from './lib/chain.ts';
 import { defaultWhich, openTerminal, terminalOpener, writeLauncher } from './lib/continue.ts';
 import { claudeHome, contextWindowFor, loadConfig, normalizeHandoffDir } from './lib/config.ts';
-import { runGitnexusIndex } from './lib/gitnexus.ts';
-import { SLUG, updateIndex } from './lib/indexmd.ts';
+import { gitnexusDetectChanges, runGitnexusIndex } from './lib/gitnexus.ts';
+import type { SpawnSyncFn } from './lib/gitnexus.ts';
+import { activeAnchors, parseDecisions } from './lib/decisions.ts';
+import { budget, listHandoffs, prune, related, runGit, staleCheck } from './lib/hygiene.ts';
+import type { GitRun } from './lib/hygiene.ts';
+import { readIndex, SLUG, STATUSES, updateIndex } from './lib/indexmd.ts';
 import { gitignoreSuggestion, resolveHandoff } from './lib/paths.ts';
 import { latestSnapshot } from './lib/snapshot.ts';
 import { loadState, saveState, stateFile } from './lib/state.ts';
@@ -34,6 +38,9 @@ export interface Deps {
   platform?: NodeJS.Platform;
   fingerprint?: FingerprintFn;
   which?: (name: string) => string | null;
+  git?: GitRun;
+  gitnexusSpawn?: SpawnSyncFn;
+  now?: number;
 }
 
 /** Newest <slug>.next.log in the handoff dir (log of a headless continuation), or null. */
@@ -95,6 +102,7 @@ export function run(cmd: string, args: Args, deps: Deps = {}): unknown {
         global: r.global,
         projectSlug: r.projectSlug,
         submodulePath: r.submodulePath ?? null,
+        head: (deps.git ?? runGit)(r.scopeRoot, ['rev-parse', 'HEAD']).stdout.trim() || null,
         language: config.language,
         gitignoreSuggestion: gitignoreSuggestion(r, config),
         warnings,
@@ -102,8 +110,51 @@ export function run(cmd: string, args: Args, deps: Deps = {}): unknown {
     }
     case 'index': {
       if (!args.slug || !args.title) throw new Error('index needs --slug and --title');
-      const file = updateIndex(r.dir, { slug: args.slug, title: args.title, status: args.status ?? 'in-progress' });
+      if (!SLUG.test(args.slug)) throw new Error(`invalid slug "${args.slug}"`);
+      const status = args.status ?? 'in-progress';
+      if (!(STATUSES as readonly string[]).includes(status)) throw new Error(`invalid --status "${status}" (${STATUSES.join('|')})`);
+      const hf = path.join(r.dir, `${args.slug}.md`);
+      const anchors = fs.existsSync(hf) ? activeAnchors(parseDecisions(fs.readFileSync(hf, 'utf8')).decisions).length : undefined;
+      const file = updateIndex(r.dir, {
+        slug: args.slug,
+        title: args.title,
+        status,
+        tags: args.tags !== undefined ? args.tags.split(',') : undefined,
+        area: args.area,
+        anchors,
+      });
       return { indexFile: file };
+    }
+    case 'related': {
+      const list = (v?: string) => (v ? v.split(',').map((x) => x.trim()).filter(Boolean) : []);
+      return { dir: r.dir, related: related(r.dir, { tags: list(args.tags), area: args.area, files: list(args.files) }) };
+    }
+    case 'budget':
+      return budget(r.dir, r.sharedFile, config.maxHandoffTokens);
+    case 'prune':
+      return prune({ dir: r.dir, archiveAfterDays: config.archiveAfterDays, maxHandoffTokens: config.maxHandoffTokens, confirm: args.confirm === 'true', now: deps.now });
+    case 'stale': {
+      const files: { file: string; cwd: string }[] = [];
+      if (args.file) {
+        const f = SLUG.test(args.file) ? path.join(r.dir, `${args.file}.md`) : path.resolve(cwd, args.file);
+        const isShared = f === path.resolve(r.sharedFile);
+        if (!isShared && path.dirname(f) !== path.resolve(r.dir)) throw new Error(`stale only reads files inside ${r.dir}`);
+        if (!fs.existsSync(f)) throw new Error(`no such handoff file: ${f}`);
+        files.push({ file: f, cwd: isShared ? r.rootRepo : r.scopeRoot });
+      } else {
+        const rows = new Map(readIndex(r.dir).map((x) => [x.slug, x.status]));
+        for (const slug of listHandoffs(r.dir)) {
+          const st = rows.get(slug);
+          if (st === 'done' || st === 'superseded' || st === 'archived') continue;
+          files.push({ file: path.join(r.dir, `${slug}.md`), cwd: r.scopeRoot });
+        }
+        if (fs.existsSync(r.sharedFile)) files.push({ file: r.sharedFile, cwd: r.rootRepo });
+      }
+      return staleCheck({
+        files,
+        git: deps.git,
+        hint: (head) => gitnexusDetectChanges({ mode: config.gitnexusIndex, scopeRoot: r.scopeRoot, rootRepo: r.rootRepo, baseRef: head, env }, deps.gitnexusSpawn),
+      });
     }
     case 'gitnexus':
       return runGitnexusIndex({ mode: config.gitnexusIndex, scopeRoot: r.scopeRoot, rootRepo: r.rootRepo, env });
@@ -121,6 +172,7 @@ export function run(cmd: string, args: Args, deps: Deps = {}): unknown {
         chain: currentChain(env),
         latestLog: latestLog(r.dir),
         latestSnapshot: latestSnapshot(r.dir),
+        budget: (({ totalTokens, warnings: w, advice }) => ({ totalTokens, warnings: w, advice }))(budget(r.dir, r.sharedFile, config.maxHandoffTokens)),
         note: 'transcript is the newest one for this directory unless --transcript is given',
       };
     }
@@ -133,7 +185,8 @@ export function run(cmd: string, args: Args, deps: Deps = {}): unknown {
       const fingerprint = (deps.fingerprint ?? gitFingerprint)(r.scopeRoot);
       const d = decideContinue({ continue: config.continue, maxChain: config.maxChain, chain: currentChain(env), state, fingerprint });
       saveState(stFile, state);
-      const resumePrompt = buildResumePrompt(file, r.sharedFile);
+      const cliPath = path.resolve(env.CLAUDE_PLUGIN_ROOT || path.join(import.meta.dirname, '..'), 'dist', 'handoff.js');
+      const resumePrompt = buildResumePrompt(file, r.sharedFile, cliPath);
       const resumeFile = file.replace(/\.md$/, '.resume.md');
       fs.writeFileSync(resumeFile, resumePrompt + '\n');
       const manual = `claude -p < "${resumeFile}"`;
@@ -176,7 +229,7 @@ export function run(cmd: string, args: Args, deps: Deps = {}): unknown {
       };
     }
     default:
-      throw new Error(`unknown command "${cmd}" (resolve|index|status|gitnexus|finish)`);
+      throw new Error(`unknown command "${cmd}" (resolve|index|related|budget|prune|stale|status|gitnexus|finish)`);
   }
 }
 

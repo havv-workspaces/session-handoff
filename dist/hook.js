@@ -50,6 +50,8 @@ var DEFAULTS = {
   autoAt: 85,
   contextWindow: 1e6,
   maxChain: 3,
+  archiveAfterDays: 30,
+  maxHandoffTokens: 3e3,
   continue: false,
   continueMode: "headless",
   handoffDir: "~/.claude/session-handoff",
@@ -112,6 +114,14 @@ function validateConfig(raw, source) {
   pct("autoAt");
   bool("continue");
   bool("perSubmodule");
+  const intIn = (k, min, max) => {
+    if (!(k in raw)) return;
+    const v = raw[k];
+    if (typeof v === "number" && Number.isInteger(v) && v >= min && v <= max) value[k] = v;
+    else bad(k, `must be an integer ${min}..${max}`);
+  };
+  intIn("archiveAfterDays", 1, 3650);
+  intIn("maxHandoffTokens", 500, 5e4);
   if ("maxChain" in raw) {
     const v = raw.maxChain;
     if (typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 20) value.maxChain = v;

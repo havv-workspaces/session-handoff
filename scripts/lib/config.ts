@@ -13,6 +13,8 @@ export interface Config {
   autoAt: number;
   contextWindow: ContextWindow;
   maxChain: number;
+  archiveAfterDays: number;
+  maxHandoffTokens: number;
   continue: boolean;
   continueMode: 'headless' | 'terminal';
   handoffDir: string;
@@ -29,6 +31,8 @@ export const DEFAULTS: Config = {
   autoAt: 85,
   contextWindow: 1000000,
   maxChain: 3,
+  archiveAfterDays: 30,
+  maxHandoffTokens: 3000,
   continue: false,
   continueMode: 'headless',
   handoffDir: '~/.claude/session-handoff',
@@ -106,6 +110,14 @@ export function validateConfig(raw: unknown, source: string): { value: Partial<C
   bool('continue');
   bool('perSubmodule');
 
+  const intIn = (k: 'archiveAfterDays' | 'maxHandoffTokens', min: number, max: number) => {
+    if (!(k in raw)) return;
+    const v = raw[k];
+    if (typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max) value[k] = v;
+    else bad(k, `must be an integer ${min}..${max}`);
+  };
+  intIn('archiveAfterDays', 1, 3650);
+  intIn('maxHandoffTokens', 500, 50000);
   if ('maxChain' in raw) {
     const v = raw.maxChain;
     if (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 20) value.maxChain = v;
