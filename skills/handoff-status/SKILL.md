@@ -5,7 +5,7 @@ description: Use when the user asks how full the context window is, what the ses
 
 # Handoff status
 
-1. Run `node ${CLAUDE_PLUGIN_ROOT}/scripts/handoff.ts status` (if the variable is not expanded, use `../../scripts/handoff.ts` relative to this SKILL.md).
+1. Run `node ${CLAUDE_PLUGIN_ROOT}/dist/handoff.js status` (if the variable is not expanded, use `../../dist/handoff.js` relative to this SKILL.md).
 2. Report from the JSON only:
    - `usage.percent` of `usage.window` tokens (`usage.tokens`, `usage.model`); if `usage` is null say the transcript could not be read.
    - Effective config (`config`), where it came from (`configSources`; empty means defaults), and any `warnings`.

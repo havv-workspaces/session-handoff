@@ -1,8 +1,7 @@
 // Chained sessions: depth tracking, safety limits and spawning of the next headless session.
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { childProcess, nodeCrypto } from './lazy.ts';
 import type { ChildProcess, SpawnOptions } from 'node:child_process';
 import { whichExe } from './gitnexus.ts';
 import type { State } from './state.ts';
@@ -20,18 +19,18 @@ export function parseChainEnv(env: NodeJS.ProcessEnv = process.env): ChainInfo |
 }
 
 export function currentChain(env: NodeJS.ProcessEnv = process.env): ChainInfo {
-  return parseChainEnv(env) ?? { chainId: crypto.randomUUID(), depth: 0 };
+  return parseChainEnv(env) ?? { chainId: nodeCrypto().randomUUID(), depth: 0 };
 }
 
 export type FingerprintFn = (cwd: string) => string | null;
 
 /** Hash of `git status --porcelain` + HEAD; says nothing about conversation content. */
 export const gitFingerprint: FingerprintFn = (cwd) => {
-  const run = (args: string[]) => spawnSync('git', args, { cwd, shell: false, encoding: 'utf8', timeout: 15000 });
+  const run = (args: string[]) => childProcess().spawnSync('git', args, { cwd, shell: false, encoding: 'utf8', timeout: 15000 });
   const st = run(['status', '--porcelain']);
   if (st.status !== 0) return null;
   const head = run(['rev-parse', 'HEAD']);
-  return crypto.createHash('sha1').update(st.stdout).update('\0').update(head.stdout ?? '').digest('hex');
+  return nodeCrypto().createHash('sha1').update(st.stdout).update('\0').update(head.stdout ?? '').digest('hex');
 };
 
 export interface Decision {
@@ -117,7 +116,7 @@ export function rotateLog(file: string, max = MAX_LOG_BYTES): void {
   }
 }
 
-export function launch(spec: SpawnSpec, spawnFn: SpawnFn = spawn as unknown as SpawnFn): { started: boolean; reason?: string; pid?: number } {
+export function launch(spec: SpawnSpec, spawnFn: SpawnFn = (c, a, o) => childProcess().spawn(c, a, o) as unknown as SpawnedChild): { started: boolean; reason?: string; pid?: number } {
   let fd: number | undefined;
   try {
     const options = { ...spec.options };

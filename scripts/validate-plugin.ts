@@ -49,6 +49,12 @@ export function validatePlugin(root: string): string[] {
       for (const h of g.hooks ?? []) {
         if (h.type !== 'command' || typeof h.command !== 'string') problems.push(`hooks/hooks.json: ${ev} has a non-command hook`);
         else if (!h.command.includes('${CLAUDE_PLUGIN_ROOT}')) problems.push(`hooks/hooks.json: ${ev} command should use \${CLAUDE_PLUGIN_ROOT}`);
+        else {
+          // every file the command points at under the plugin root must exist (hooks run from the committed dist/)
+          for (const m of h.command.matchAll(/\$\{CLAUDE_PLUGIN_ROOT\}\/([^\s"']+)/g)) {
+            if (!fs.existsSync(path.join(root, m[1]))) problems.push(`hooks/hooks.json: ${ev} points at missing file ${m[1]}`);
+          }
+        }
       }
     }
   }

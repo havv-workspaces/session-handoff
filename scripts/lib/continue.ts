@@ -3,10 +3,10 @@
 // variable parts (paths, chain id) are checked against a conservative allow-list before being written.
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { childProcess } from './lazy.ts';
 import type { SpawnOptions } from 'node:child_process';
 import { CHAIN_ENV, isSafePath } from './chain.ts';
-import type { ChainInfo, SpawnFn } from './chain.ts';
+import type { ChainInfo, SpawnFn, SpawnedChild } from './chain.ts';
 import { whichExe } from './gitnexus.ts';
 
 export function launcherExt(platform: NodeJS.Platform): string {
@@ -75,7 +75,7 @@ export function terminalOpener(platform: NodeJS.Platform, launcher: string, whic
   return null;
 }
 
-export function openTerminal(o: Opener, spawnFn: SpawnFn = spawn as unknown as SpawnFn): { started: boolean; reason?: string } {
+export function openTerminal(o: Opener, spawnFn: SpawnFn = (c, a, o) => childProcess().spawn(c, a, o) as unknown as SpawnedChild): { started: boolean; reason?: string } {
   try {
     const options: SpawnOptions = { shell: false, detached: true, stdio: 'ignore' };
     spawnFn(o.command, o.args, options).unref();

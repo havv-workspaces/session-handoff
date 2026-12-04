@@ -2,7 +2,7 @@
 // Written only when there is no recent handoff for the scope. Not a replacement for the handoff skill.
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { childProcess } from './lazy.ts';
 import type { Config } from './config.ts';
 import { contextWindowFor } from './config.ts';
 import type { HookInput } from './decide.ts';
@@ -24,7 +24,7 @@ export type GitFn = (cwd: string) => GitFacts;
 
 export const gitFacts: GitFn = (cwd) => {
   const run = (args: string[]) => {
-    const r = spawnSync('git', args, { cwd, shell: false, encoding: 'utf8', timeout: 15000 });
+    const r = childProcess().spawnSync('git', args, { cwd, shell: false, encoding: 'utf8', timeout: 15000 });
     return r.status === 0 && !r.error ? r.stdout.trim() : null;
   };
   const status = run(['status', '--porcelain']);

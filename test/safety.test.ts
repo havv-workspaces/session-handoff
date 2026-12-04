@@ -178,11 +178,11 @@ test('status reports the latest snapshot', () => {
 });
 
 // C20 never breaks the session
-test('hook process exits 0 on internal errors and bad input', () => {
+for (const entry of [['scripts', 'hook.ts'], ['dist', 'hook.js']]) test(`hook process exits 0 on internal errors and bad input (${entry.join('/')})`, () => {
   const s = setup();
   s.append([assistant(190000)]);
   const stateAsFile = write(path.join(s.root, 'state-is-a-file'), 'x');
-  const hookFile = path.resolve(import.meta.dirname, '..', 'scripts', 'hook.ts');
+  const hookFile = path.resolve(import.meta.dirname, '..', ...entry);
   const call = (input: string, env: NodeJS.ProcessEnv) => spawnSync(process.execPath, [hookFile], { input, env: { ...process.env, ...env }, encoding: 'utf8' });
   const good = JSON.stringify({ session_id: 'x1', transcript_path: s.transcript, cwd: s.cwd, hook_event_name: 'Stop' });
   const r1 = call(good, { ...s.env, SESSION_HANDOFF_STATE_DIR: stateAsFile });
@@ -200,5 +200,5 @@ test('hooks.json declares all five events with the shared script', () => {
   const h = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '..', 'hooks', 'hooks.json'), 'utf8')).hooks;
   assert.deepEqual(Object.keys(h).sort(), ['PostToolUse', 'PreCompact', 'SessionEnd', 'Stop', 'UserPromptSubmit']);
   assert.equal(h.PostToolUse[0].matcher, '*');
-  for (const ev of Object.keys(h)) assert.match(h[ev][0].hooks[0].command, /\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/hook\.ts/);
+  for (const ev of Object.keys(h)) assert.match(h[ev][0].hooks[0].command, /\$\{CLAUDE_PLUGIN_ROOT\}\/dist\/hook\.js/);
 });

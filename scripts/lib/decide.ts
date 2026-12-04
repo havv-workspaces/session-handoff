@@ -61,7 +61,7 @@ export function evaluate(o: {
   sess.last = { pct, tokens: usage.tokens, ts: now };
 
   const stats = `${pct}% of the ${window.toLocaleString('en-US')}-token context window (${usage.tokens.toLocaleString('en-US')} tokens)`;
-  const cli = `node "${path.join(o.pluginRoot, 'scripts', 'handoff.ts')}"`;
+  const cli = `node "${path.join(o.pluginRoot, 'dist', 'handoff.js')}"`;
   const event = input.hook_event_name ?? 'Stop';
 
   // A reminder shown to the user at Stop is handed to Claude on the next prompt so it can suggest compact/clear itself.

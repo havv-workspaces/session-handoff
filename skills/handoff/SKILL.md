@@ -9,7 +9,7 @@ Save everything a fresh session needs to continue this work without the conversa
 
 ## Scripts (never invent paths)
 
-All paths come from the helper CLI. Locate it as `${CLAUDE_PLUGIN_ROOT}/scripts/handoff.ts`; if that variable is not expanded, use `../../scripts/handoff.ts` relative to this SKILL.md, or the path given in the hook message. Run with `node`.
+All paths come from the helper CLI. Locate it as `${CLAUDE_PLUGIN_ROOT}/dist/handoff.js`; if that variable is not expanded, use `../../dist/handoff.js` relative to this SKILL.md, or the path given in the hook message. Run with `node`.
 
 ## Steps
 

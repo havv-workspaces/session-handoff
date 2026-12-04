@@ -6,7 +6,7 @@ Plugin Claude Code: theo dõi % ngữ cảnh của phiên, khi chạm ngưỡng 
 
 ## Cách hoạt động
 
-Tất cả hook chạy cùng một script Node cục bộ `scripts/hook.ts` (không gọi model, không cần mạng) và chỉ đọc số liệu của transcript: tính `% = (input + cache_read + cache_creation) / contextWindow` của lần gọi assistant chính mới nhất, đọc từ đuôi file (`message.usage`, `model`, `timestamp`, `isSidechain`). Không đọc, ghi hay log nội dung hội thoại.
+Tất cả hook chạy cùng một script Node cục bộ `dist/hook.js` (đóng gói sẵn từ `scripts/hook.ts`) (không gọi model, không cần mạng) và chỉ đọc số liệu của transcript: tính `% = (input + cache_read + cache_creation) / contextWindow` của lần gọi assistant chính mới nhất, đọc từ đuôi file (`message.usage`, `model`, `timestamp`, `isSidechain`). Không đọc, ghi hay log nội dung hội thoại.
 
 | Hook | Việc làm |
 |---|---|
@@ -91,9 +91,12 @@ corepack pnpm install --ignore-workspace
 corepack pnpm test         # node:test, offline
 corepack pnpm typecheck
 corepack pnpm validate     # cấu trúc plugin
+corepack pnpm build        # đóng gói scripts/*.ts -> dist/*.js (esbuild)
 ```
 
-Tiêu chí hoàn thành: [docs/design.md](docs/design.md). Cấu hình: [docs/config.md](docs/config.md). Bố cục: `.claude-plugin/`, `hooks/`, `skills/`, `scripts/` (+`lib/`), `schema/`, `test/`, `docs/`.
+Tiêu chí hoàn thành: [docs/design.md](docs/design.md). Cấu hình: [docs/config.md](docs/config.md). Bố cục: `.claude-plugin/`, `hooks/`, `skills/`, `scripts/` (nguồn TypeScript, +`lib/`), `dist/` (JS đóng gói sẵn, commit), `schema/`, `test/`, `docs/`.
+
+**Khi sửa mã:** chỉ sửa `.ts` trong `scripts/`, rồi chạy `corepack pnpm build` và commit cả `dist/` (hook và skill chạy `dist/*.js`; bản cài từ marketplace không có bước build lẫn node_modules). Test `dist/ is up to date` sẽ fail nếu dist lệch nguồn. Lý do dùng bản đóng gói: Node phải strip type của `.ts` mỗi lần (~100 ms, ~72 MB mỗi hook, mà PostToolUse chạy sau mỗi tool call); bản `dist` ~43-60 ms, ~51-59 MB (số đo ở docs/design.md).
 
 ## English summary
 

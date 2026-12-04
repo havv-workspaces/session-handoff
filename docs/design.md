@@ -7,7 +7,7 @@ Khi % ngữ cảnh của một phiên Claude Code chạm ngưỡng người dùn
 ## Kiến trúc
 
 ```
-hooks/hooks.json        Stop + UserPromptSubmit -> node scripts/hook.ts
+hooks/hooks.json        Stop, UserPromptSubmit, PostToolUse, PreCompact, SessionEnd -> node dist/hook.js (bản đóng gói của scripts/hook.ts)
 scripts/hook.ts         đọc stdin JSON, tính %, quyết định, in JSON ra stdout
 scripts/handoff.ts      CLI cho skill: resolve | index | status | gitnexus | finish
 scripts/lib/            config, usage (đọc đuôi transcript), state, paths, gitnexus, indexmd, chain/spawn
@@ -76,3 +76,24 @@ Giới hạn bản chất: hook KHÔNG thể tự gõ `/compact` hay `/clear`. "
 - C19 Snapshot: không chứa SENTINEL (transcript, custom_instructions, reason) hay giá trị env; tối đa 50 tên file; retention 5; bị bỏ qua khi có handoff gần đây; đúng thư mục (global, perSubmodule); không có git vẫn ghi bản tối thiểu; PreCompact có systemMessage và không block; SessionEnd im lặng.
 - C20 Hook không bao giờ làm lỗi phiên: tiến trình luôn exit 0 khi lỗi nội bộ, stdin hỏng hoặc rỗng, thư mục state không ghi được.
 - Giả định chưa kiểm chứng thêm: PostToolUse hỗ trợ `additionalContext`; PreCompact/SessionEnd nhận `trigger`/`reason`; PreCompact hiển thị `systemMessage`.
+
+## Hiệu năng của hook (0.1.3)
+
+Hook chạy sau mỗi tool call, nên chi phí khởi động là yếu tố chính. Thay đổi: (1) phát hành `dist/hook.js` và `dist/handoff.js` đóng gói sẵn bằng esbuild (CommonJS, target node22, không minify, không sourcemap), commit vào repo; `.ts` vẫn là nguồn duy nhất; (2) đường nóng PostToolUse chỉ `stat` transcript và đọc mốc throttle từ state TRƯỚC khi nạp config; (3) `child_process`/`crypto` nạp lười qua `process.getBuiltinModule`; (4) bỏ top-level await trong hook.ts.
+
+Đo trên máy dev (Windows 11, Node 24.16, transcript 1,8 MB, 7 lần mỗi ca, tiến trình `node` thật, RSS đỉnh = `process.resourceUsage().maxRSS`). `node -e ""` trống: 33 ms. Stdout giống hệt trước/sau cho mọi ca (338/400/448/0/228/0 byte).
+
+| Ca | Trước (`node scripts/hook.ts`) ms med / max | RSS MB med / max | Sau (`node dist/hook.js`) ms med / max | RSS MB med / max |
+|---|---|---|---|---|
+| Stop | 101 / 109 | 71,8 / 72,0 | 59 / 62 | 58,8 / 58,9 |
+| UserPromptSubmit | 103 / 110 | 71,8 / 72,0 | 60 / 67 | 58,7 / 58,9 |
+| PostToolUse (không throttle, đọc transcript) | 103 / 120 | 71,8 / 71,9 | 60 / 65 | 58,8 / 58,9 |
+| PostToolUse (bị throttle bỏ qua) | 94 / 99 | 71,2 / 71,6 | 43 / 58 | 53,9 / 54,0 |
+| PreCompact (snapshot, chạy git) | 150 / 186 | 71,1 / 71,8 | 102 / 105 | 55,7 / 55,8 |
+| SessionEnd (snapshot, chạy git) | 148 / 158 | 71,2 / 71,8 | 102 / 107 | 55,7 / 55,7 |
+| PostToolUse, mode off | 93 / 104 | 71,1 / 71,3 | 44 / 45 | 54,1 / 54,1 |
+| Stop, mode off | 91 / 107 | 70,9 / 71,2 | 43 / 45 | 53,9 / 53,9 |
+
+Mục tiêu "PostToolUse bị throttle <= ~60 ms và <= ~58 MB": ĐẠT (43 ms, 53,9 MB; một lần đo khác cùng phương pháp ngay trước đó cho 41 ms / 51,1 MB; dao động giữa các lần chạy khoảng 3 MB). Ca đọc transcript (Stop, UserPromptSubmit, PostToolUse không throttle) ở 59-60 ms và 58,8 MB, nhỉnh hơn ngưỡng RSS 58 MB nhưng ngưỡng đó chỉ đặt cho ca bị throttle. Phần còn lại là chi phí nền của Node (~33 ms, ~50 MB) mà script không giảm được. PreCompact/SessionEnd chậm hơn vì chạy `git` (3 lần spawn), chấp nhận được vì hiếm.
+
+Rủi ro: `dist/` có thể lệch nguồn nếu quên build; `test/dist.test.ts` build ra thư mục tạm và so với dist đã commit (bỏ qua khác biệt CRLF/LF; `.gitattributes` giữ `dist/` nguyên byte). Tiêu chí C21: dist cập nhật; bản đóng gói chỉ phụ thuộc builtin `node:*`; process-level test chạy cả `.ts` và `dist`; `validate-plugin` kiểm hooks.json trỏ file tồn tại.

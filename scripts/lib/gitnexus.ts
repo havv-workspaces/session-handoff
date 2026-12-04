@@ -1,7 +1,7 @@
 // Optional GitNexus re-index. Only when the user demonstrably uses GitNexus; otherwise silent no-op.
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { childProcess } from './lazy.ts';
 
 export interface Detect {
   found: boolean;
@@ -46,7 +46,7 @@ export function rootForbidsIndex(rootRepo: string): boolean {
   }
 }
 
-export type SpawnSyncFn = typeof spawnSync;
+export type SpawnSyncFn = typeof import('node:child_process').spawnSync;
 
 export interface GitnexusResult {
   ran: boolean;
@@ -57,7 +57,7 @@ export interface GitnexusResult {
 
 export function runGitnexusIndex(
   o: { mode: 'off' | 'auto'; scopeRoot: string; rootRepo: string; timeoutMs?: number; env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform },
-  spawnFn: SpawnSyncFn = spawnSync,
+  spawnFn: SpawnSyncFn = ((...a: unknown[]) => (childProcess().spawnSync as (...x: unknown[]) => unknown)(...a)) as SpawnSyncFn,
 ): GitnexusResult {
   if (o.mode !== 'auto') return { ran: false, reason: 'gitnexusIndex is off' };
   const env = o.env ?? process.env;

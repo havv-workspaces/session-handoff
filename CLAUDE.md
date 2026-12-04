@@ -1,6 +1,6 @@
 # CLAUDE.md — session-handoff
 
-> Submodule của workspace `workspaces`. Là một plugin Claude Code (hook + skills + script hỗ trợ). Công nghệ: TypeScript (strict, chạy trực tiếp bằng Node >= 22.18, không build), `node:test`. KHÔNG dùng Anthropic API/SDK, không cần ANTHROPIC_API_KEY.
+> Submodule của workspace `workspaces`. Là một plugin Claude Code (hook + skills + script hỗ trợ). Công nghệ: TypeScript (strict, nguồn duy nhất trong `scripts/`), esbuild (devDependency, chỉ để build) đóng gói thành `dist/*.js` ĐÃ COMMIT, Node >= 22.18, `node:test`. KHÔNG dùng Anthropic API/SDK, không cần ANTHROPIC_API_KEY.
 
 # Language (MUST FOLLOW)
 
@@ -24,12 +24,14 @@
 
 # Stack & Conventions
 
-- Cấu trúc: `.claude-plugin/` (plugin.json + marketplace.json), `hooks/hooks.json`, `skills/<tên>/SKILL.md` (tiếng Anh, cho Claude đọc), `scripts/` (hook.ts, handoff.ts, `lib/`), `test/`, `docs/`.
+- Cấu trúc: `.claude-plugin/` (plugin.json + marketplace.json), `hooks/hooks.json`, `skills/<tên>/SKILL.md` (tiếng Anh, cho Claude đọc), `scripts/` (hook.ts, handoff.ts, build.ts, `lib/`), `dist/` (build, commit), `test/`, `docs/`.
 - Tên plugin chỉ đặt ở `.claude-plugin/plugin.json` và `marketplace.json`; đừng rải tên cứng ở nơi khác (repo sẽ được đổi tên). Lưu ý: tên file cấu hình `session-handoff.json` là hợp đồng với người dùng, nằm trong `scripts/lib/config.ts`.
 - Mã phải không phụ thuộc OS: dùng `path.join`, `spawn` với mảng tham số, không shell, không lệnh riêng OS.
 - Hook CHỈ đọc trường số liệu của transcript (`message.usage`, `model`, `timestamp`, `isSidechain`); KHÔNG đọc/ghi/log nội dung hội thoại. Test dùng chuỗi SENTINEL để chứng minh.
 - Không chạy `claude -p` thật trong test (tốn lượt dùng): mock spawn.
-- Lệnh: `corepack pnpm install --ignore-workspace`, `corepack pnpm test`, `corepack pnpm typecheck`, `corepack pnpm validate`.
+- `dist/hook.js` và `dist/handoff.js` là JS đóng gói sẵn từ `scripts/hook.ts` / `scripts/handoff.ts` (hook chạy sau MỖI tool call nên phải khởi động nhanh; bản cài từ marketplace không có bước build và không có node_modules). KHÔNG sửa tay `dist/`: sửa `.ts`, chạy `corepack pnpm build`, commit cả `dist/`. Test `test/dist.test.ts` fail nếu dist lệch nguồn.
+- Đường nóng của hook (PostToolUse) phải nhẹ: không import/khởi tạo module không dùng (nạp lười `child_process`, `crypto` qua `scripts/lib/lazy.ts`), kiểm throttle trước khi nạp config.
+- Lệnh: `corepack pnpm install --ignore-workspace` (pnpm có thể báo ignored build scripts của esbuild; bỏ qua được), `corepack pnpm build`, `corepack pnpm test`, `corepack pnpm typecheck`, `corepack pnpm validate`.
 
 # Git workflow (MANDATORY)
 
