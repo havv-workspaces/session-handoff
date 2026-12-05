@@ -1,125 +1,121 @@
 # session-handoff
 
-Plugin Claude Code: theo dõi % ngữ cảnh của phiên, khi chạm ngưỡng thì lưu "bộ nhớ" (handoff) bằng skill chuyên dụng, đề xuất `/compact` hoặc `/clear` kèm lý do, sinh resume prompt cho phiên sau, và (chỉ khi bật) tự mở phiên mới làm tiếp. Có thêm lưới an toàn cơ học (snapshot) trước khi compact hoặc kết thúc phiên.
+[Tiếng Việt](README.vi.md) · MIT licensed · version 0.2.x (early)
 
-> TRẠNG THÁI: kiểm thử bằng test tự động (offline) và chạy thử hook bằng stdin giả trên Windows. Đã kiểm chứng thật bởi user: `claude -p` nhận prompt qua stdin (Windows, claude.exe). Phần còn lại CHƯA kiểm chứng trong Claude Code thật; xem "Giả định chưa kiểm chứng".
+A [Claude Code](https://claude.com/claude-code) plugin that watches how full the context window is, saves a structured **handoff** ("memory") with a dedicated skill when a threshold is reached, suggests `/compact` or `/clear` with a reason, writes a resume prompt for the next session, and (only if you turn it on) can start that next session for you. A mechanical safety net (snapshot) is written before a compact or when a session ends.
 
-## Cách hoạt động
+> Not affiliated with or endorsed by Anthropic. Status: tested with an offline test suite and by running the hooks with fake stdin on Windows. Only one behaviour has been verified against a real Claude Code (`claude -p` reading its prompt from stdin, Windows, `claude.exe`); everything else is listed under [Not yet verified](#not-yet-verified).
 
-Tất cả hook chạy cùng một script Node cục bộ `dist/hook.js` (đóng gói sẵn từ `scripts/hook.ts`) (không gọi model, không cần mạng) và chỉ đọc số liệu của transcript: tính `% = (input + cache_read + cache_creation) / contextWindow` của lần gọi assistant chính mới nhất, đọc từ đuôi file (`message.usage`, `model`, `timestamp`, `isSidechain`). Không đọc, ghi hay log nội dung hội thoại.
+## How it works
 
-| Hook | Việc làm |
+All hooks run the same local Node script (`dist/hook.js`, prebuilt from `scripts/hook.ts`). It never calls a model and needs no network. It reads only numeric fields from the transcript tail (`message.usage`, `model`, `timestamp`, `isSidechain`) and computes `% = (input + cache_read + cache_creation) / contextWindow` for the latest main assistant call. It does not read, write or log conversation content.
+
+| Hook | What it does |
 |---|---|
-| `Stop` | Sau mỗi lượt: kiểm ngưỡng. `remind`: `systemMessage` cho người dùng. `auto`: chặn Stop một lần với chỉ thị chạy skill `handoff` (bỏ qua khi `stop_hook_active`). |
-| `UserPromptSubmit` | Đưa lời nhắc `remind` (từ Stop) vào ngữ cảnh Claude ở lượt kế tiếp qua `additionalContext`, để Claude chủ động đề xuất compact hay clear; cũng bắt ngưỡng nếu Stop không chạy. |
-| `PostToolUse` | Bắt việc chạm ngưỡng GIỮA lượt dài (nhiều tool call). Có throttle: chỉ đọc transcript khi đã qua >= 5 giây và transcript lớn thêm >= 20 KB kể từ lần đọc trước (mốc lưu theo phiên). Chỉ inject `additionalContext` (không chặn được): `remind` nhắc đề xuất compact/clear; `auto` chỉ thị hoàn tất bước hiện tại rồi chạy skill `handoff`. |
-| `PreCompact` | Trước khi compact (thủ công hoặc tự động): nếu chưa có handoff gần đây (< 30 phút) thì ghi snapshot cơ học và báo người dùng nên chạy `/session-handoff:handoff` trước nếu muốn giữ lý do/quyết định. Không chặn compact. |
-| `SessionEnd` | Khi phiên kết thúc: ghi snapshot cơ học nếu chưa có handoff gần đây VÀ (% >= `remindAt` hoặc có thay đổi chưa commit). |
+| `Stop` | After each turn, check the thresholds. `remind`: a `systemMessage` for the user. `auto`: block Stop once with an instruction to run the `handoff` skill (skipped when `stop_hook_active`). |
+| `UserPromptSubmit` | Passes the pending reminder into Claude's context on the next turn (`additionalContext`) so Claude itself proposes compact or clear; also catches the threshold if Stop did not run. |
+| `PostToolUse` | Catches a threshold crossed in the MIDDLE of a long turn. Throttled: it reads the transcript only when >= 5 s and >= 20 KB of growth have passed since the last read. It can only inject `additionalContext` (it cannot block). |
+| `PreCompact` | Before a compact (manual or automatic): if there is no recent handoff (< 30 min) it writes a mechanical snapshot and tells you to run `/session-handoff:handoff` first if you want to keep reasons and decisions. It never blocks the compact. |
+| `SessionEnd` | When a session ends: writes a snapshot if there is no recent handoff AND (context >= `remindAt` or there are uncommitted changes). |
 
-- Mỗi ngưỡng (`remindAt`, `autoAt`) chỉ kích hoạt MỘT lần mỗi phiên, dùng chung bộ nhớ giữa Stop, UserPromptSubmit và PostToolUse (trạng thái ở `~/.claude/session-handoff/state.json`, tự dọn mục cũ).
-- `mode: off` tắt tất cả hook. `mode: remind` (mặc định): nhắc cả người dùng và Claude, không chặn. `mode: auto`: thêm chỉ thị chạy `handoff` tại `autoAt` (85%); nếu `continue: true` thì skill gọi `finish` để mở phiên mới.
-- Skills: `handoff` (lưu ngay, thủ công hoặc do hook chỉ thị; ghi file handoff, `INDEX.md`, `_shared.md` và resume prompt), `handoff-status` (% hiện tại, cấu hình hiệu lực, log và snapshot mới nhất).
+- Each threshold (`remindAt`, `autoAt`) fires ONCE per session (state in `~/.claude/session-handoff/state.json`, old entries are cleaned up).
+- `mode: off` disables every hook. `mode: remind` (default) reminds both you and Claude without blocking. `mode: auto` also instructs Claude to run `handoff` at `autoAt` (85%); with `continue: true` the skill calls `finish` to open the next session.
+- Skills: `handoff` (save now, manually or when a hook tells Claude to; writes the handoff file, `INDEX.md`, `_shared.md` and the resume prompt) and `handoff-status` (current %, effective config, latest log and snapshot).
 
-### Snapshot cơ học (PreCompact / SessionEnd)
+### Mechanical snapshots (PreCompact / SessionEnd)
 
-File `session-<id>-<thời điểm>.snapshot.md` cạnh handoff, giữ tối đa 5 file mỗi phạm vi (xoá cái cũ nhất). Chỉ chứa dữ kiện: thời điểm, sự kiện (và lý do/trigger đã lọc), session id, đường dẫn transcript, cwd, nhánh git, HEAD, TÊN file đang thay đổi (tối đa 50, không có diff), % ngữ cảnh nếu tính được. Không có nội dung hội thoại, prompt hay giá trị biến môi trường; không có git thì vẫn ghi bản tối thiểu. CẢNH BÁO: snapshot cơ học KHÔNG thay thế handoff đầy đủ (không có quyết định, lý do, trạng thái công việc).
+`session-<id>-<time>.snapshot.md` next to the handoff, at most 5 per scope (the oldest is removed). Facts only: time, event (and a filtered trigger/reason), session id, transcript path, cwd, git branch, HEAD, NAMES of changed files (max 50, no diffs), context % when it can be computed. No conversation content, prompts or environment variable values. A snapshot is NOT a substitute for a real handoff (no decisions, reasons or task state).
 
-## Vệ sinh bộ nhớ (0.2.0)
+## Memory hygiene (0.2.0)
 
-Chi phí thật của handoff là TOKEN khi phiên sau nạp nó (một handoff ~15 KB ≈ 4.200 token; `_shared.md` ~3 KB ≈ 900 token), không phải dung lượng đĩa. Nguyên tắc: lưu trữ chứ không xoá; neo theo git trước, GitNexus chỉ là gợi ý.
+The real cost of a handoff is the TOKENS the next session spends loading it (a ~15 KB handoff is about 4,200 tokens), not disk space. Principle: archive, never delete; anchor to git first, GitNexus only as a hint.
 
-- **Quyết định có cấu trúc**: mỗi quyết định là MỘT dòng ổn định, đọc được bằng mắt và parse được bằng CLI:
-  `- D1 [active] 2026-12-04 | nội dung | why: lý do | supersedes: D0 | anchors: src/a.ts, src/b.ts | head: <git sha>`.
-  Trạng thái `active|superseded|rejected`; quyết định đã bị thay/loại chỉ giữ một dòng ngắn (`superseded-by: D1`, không neo). Neo = các file làm cho quyết định đúng + `head` lúc lưu. `_shared.md` dùng cùng quy ước (id `S1...`, thêm `affects:`). Handoff cũ (văn xuôi) vẫn dùng được, chỉ là "chưa cấu trúc": không bị kiểm tra lỗi thời.
-- **INDEX.md** có thêm cột Tags, Area, Anchors và trạng thái `in-progress|done|blocked|superseded|archived` (index cũ 4 cột vẫn đọc được và được chuyển dần). `handoff.js index --tags a,b --area x --status ...`.
-- **Lúc lưu**, skill `handoff` đọc INDEX và chỉ các handoff liên quan (`related --tags --area --files`) để phát hiện quyết định bị thay, đánh dấu `superseded`, gập các mục đã xong thành một dòng và ghi neo cho quyết định mới. Không đọc toàn bộ handoff, không đọc `archive/`.
-- `stale [--file F]`: với mỗi quyết định `active` có neo chạy `git diff --name-status <head>..HEAD -- <files>` (argv cố định, không shell) và báo "có thể lỗi thời" kèm danh sách file đã đổi/bị xoá; không có git/neo thì báo "không kiểm tra được". Khi `gitnexusIndex: auto` và phát hiện GitNexus, thêm gợi ý best-effort từ `gitnexus detect-changes --scope compare --base-ref <head>` (lỗi/timeout thì bỏ qua im lặng; chỉ mục có thể cũ). Phiên tiếp tục (resume prompt) được yêu cầu chạy `stale` trước, chỉ dựa vào `[active]` và xác minh lại điều bị gắn cờ.
-- `budget` (và trong `status`): byte và token ƯỚC LƯỢNG (ký tự / 3,2) của từng handoff và `_shared.md`, cảnh báo khi vượt `maxHandoffTokens`.
-- `prune [--confirm]`: MẶC ĐỊNH CHỈ LIỆT KÊ. Ứng viên lưu trữ: handoff `done` quá `archiveAfterDays`, handoff đã `superseded` hoàn toàn, file đi kèm (resume/launcher/log) của chúng, snapshot/log/resume/launcher cũ. Handoff vượt ngân sách chỉ được liệt kê để gập lại (không bị di chuyển). Chỉ với `--confirm` mới CHUYỂN vào `<handoffDir>/archive/` (đổi tên nếu trùng, cập nhật INDEX thành `archived`). KHÔNG có lệnh nào xoá file; muốn khôi phục thì chuyển file về.
-- **Giới hạn**: quyết định về quy trình/chính sách không có neo nên không kiểm tra được; neo chỉ là gợi ý (quyết định có thể lỗi thời mà không file neo nào đổi); ước lượng token chỉ là xấp xỉ. Tất cả chạy cục bộ, không mạng, chỉ đọc file trong thư mục handoff (không đọc nội dung hội thoại).
+- **Structured decisions:** each decision is ONE stable, human- and CLI-parseable line:
+  `- D1 [active] 2026-12-04 | text | why: reason | supersedes: D0 | anchors: src/a.ts, src/b.ts | head: <git sha>`.
+  Status is `active|superseded|rejected`; superseded or rejected decisions keep one short line (`superseded-by: D1`, no anchors). Anchors are the files that make the decision true plus the `head` at save time. `_shared.md` uses the same convention (ids `S1...`, plus `affects:`). Old prose handoffs still work; they are simply "unstructured" and are not checked for staleness.
+- **INDEX.md** has Tags, Area and Anchors columns and a status of `in-progress|done|blocked|superseded|archived` (old 4-column indexes are still read and migrated gradually).
+- **On save,** the `handoff` skill reads the INDEX and only the related handoffs (`related --tags --area --files`) to spot superseded decisions, mark them, fold finished items into one line and record anchors for new decisions. It never reads every handoff and never reads `archive/`.
+- `stale [--file F]`: for each `active` decision with anchors it runs `git diff --name-status <head>..HEAD -- <files>` (fixed argv, no shell) and reports "may be stale" with the files that changed or were deleted; without git or anchors it says "cannot check". With `gitnexusIndex: auto` and GitNexus detected it adds a best-effort hint. A resumed session is told to run `stale` first and trust only `[active]` entries after re-checking what was flagged.
+- `budget` (also in `status`): bytes and ESTIMATED tokens (characters / 3.2) of each handoff and of `_shared.md`, with a warning above `maxHandoffTokens`.
+- `prune [--confirm]`: DRY RUN by default. Archive candidates are `done` handoffs older than `archiveAfterDays`, fully superseded handoffs, their companion files (resume/launcher/log) and old snapshots/logs. Only with `--confirm` are they MOVED to `<handoffDir>/archive/` (renamed on collision, INDEX marked `archived`). No command deletes files; to restore, move the file back.
+- **Limits:** process or policy decisions have no anchors so they cannot be checked; anchors are only hints (a decision can go stale without any anchor file changing); the token estimate is an approximation. Everything is local, offline, and reads only files in the handoff folder (never conversation content).
 
-## Nhiều phiên nối tiếp (`continue`)
+## Continuing in a new session (`continue`)
 
-- Resume prompt luôn được ghi ra `<handoffDir>/.../<slug>.resume.md`. `finish` cũng luôn ghi một launcher cạnh handoff, kể cả khi `continue` tắt, để bạn tự dùng.
-- `continueMode: headless` (mặc định): chạy `claude -p` ngầm với argv cố định (`-p`), prompt đọc từ file `.resume.md` và đưa qua STDIN (không bao giờ nằm trong argv hay shell). Phiên ngầm KHÔNG tương tác: không hiện trong khung chat, không hỏi quyền. stdout+stderr được ghi vào `<slug>.next.log` (dòng đầu: thời điểm, chainId, depth, cwd, lệnh cố định; không có prompt hay biến môi trường; xoay vòng ở 5 MB thành `.log.1`; không ghi mã thoát).
-- `continueMode: terminal`: mở cửa sổ terminal TƯƠNG TÁC chạy launcher `<slug>.continue.cmd` (Windows) / `.command` (macOS) / `.sh` (Linux). Launcher chứa lệnh cố định `claude` trong thư mục repo với một prompt khởi đầu ngắn trỏ tới `.resume.md`; các đường dẫn nhúng vào phải chỉ gồm ký tự an toàn (chữ, số, dấu cách, `_ . : \ / -`), nếu không thì không tạo/mở launcher. Bộ mở: Windows `cmd /c start`, macOS `open -a Terminal`, Linux lần lượt x-terminal-emulator, gnome-terminal, konsole, xterm. Không có bộ mở nào dùng được thì không spawn, báo đường dẫn launcher để bạn tự bấm đúp.
-- Windows: `claude.exe` được spawn thẳng (`shell:false`). Shim `claude.cmd` chỉ chạy qua `shell:true` khi argv hoàn toàn là hằng số và đường dẫn tuyệt đối đã resolve chỉ có ký tự an toàn. Không resolve được an toàn thì không spawn, báo file `.resume.md` và lệnh `claude -p < "<file>"` để bạn tự chạy.
-- An toàn: `maxChain` giới hạn số phiên trong chuỗi (bộ đếm chainId + depth qua biến môi trường `SESSION_HANDOFF_CHAIN`); vượt giới hạn thì dừng và nhắc bạn tiếp tục thủ công. Dừng nếu giữa hai handoff liên tiếp trong chuỗi `git status` + HEAD không đổi. `continue` mặc định `false`.
+- The resume prompt is always written to `<handoffDir>/.../<slug>.resume.md`. `finish` also always writes a launcher next to the handoff, even when `continue` is off, for you to use yourself.
+- `continueMode: headless` (default): runs `claude -p` in the background with a fixed argv (`-p`); the prompt is read from the `.resume.md` file and passed through STDIN (never in argv or a shell). A headless session is NOT interactive: it does not appear in the chat and asks no permission. stdout+stderr go to `<slug>.next.log` (first line: time, chainId, depth, cwd, the fixed command; no prompt or environment; rotated at 5 MB to `.log.1`).
+- `continueMode: terminal`: opens an INTERACTIVE terminal window running the launcher `<slug>.continue.cmd` (Windows) / `.command` (macOS) / `.sh` (Linux). The launcher has a fixed `claude` command in the repo folder with a short starting prompt that points to `.resume.md`; embedded paths must contain only safe characters (letters, digits, space, `_ . : \ / -`), otherwise no launcher is created or opened. Openers: Windows `cmd /c start`, macOS `open -a Terminal`, Linux x-terminal-emulator, gnome-terminal, konsole, xterm in turn. If none is usable nothing is spawned and the launcher path is reported so you can double-click it.
+- Windows: `claude.exe` is spawned directly (`shell:false`). The `claude.cmd` shim runs through `shell:true` only when the argv is entirely constant and the resolved absolute path has only safe characters. If it cannot be resolved safely nothing is spawned and the `.resume.md` file and a `claude -p < "<file>"` command are reported.
+- Safety: `maxChain` caps the number of sessions in a chain (chainId + depth counter in the `SESSION_HANDOFF_CHAIN` environment variable); beyond it the chain stops and asks you to continue by hand. The chain also stops if `git status` + HEAD are unchanged between two consecutive handoffs. `continue` defaults to `false`.
 
-## Giới hạn quan trọng
+## Important limits
 
-- Hook KHÔNG thể tự gõ `/compact` hay `/clear`. "Tự clear" thực chất = lưu handoff rồi mở phiên mới và bỏ phiên cũ.
-- Handoff, log phiên ngầm (`.next.log`), snapshot và launcher chứa dữ kiện dẫn xuất từ hội thoại hoặc đường dẫn: KHÔNG commit lên repo công khai. Mặc định lưu ở thư mục toàn cục `~/.claude/session-handoff/` (ngoài repo). Nếu bạn đặt `handoffDir` tương đối trong `.claude/`, skill sẽ nhắc thêm vào `.gitignore` (không tự sửa); với `docs/handoff` bạn tự quyết việc ignore.
-- GitNexus (`gitnexusIndex: auto`): chỉ chạy khi phát hiện user dùng GitNexus, không chạy ở root nếu CLAUDE.md của root cấm index; chỉ index repo/submodule đang làm việc.
-- Chưa kiểm chứng với Claude Code thật; chỉ thử trên Windows.
-- Việc skill tuân thủ định dạng dòng quyết định, đánh dấu `superseded` và chỉ đọc các handoff liên quan phụ thuộc vào Claude làm đúng hướng dẫn; CLI chỉ đọc/kiểm tra, không ép.
+- Hooks CANNOT type `/compact` or `/clear` for you. An "auto clear" is really: save a handoff, start a new session and leave the old one.
+- Handoffs, headless logs (`.next.log`), snapshots and launchers contain data derived from conversations or local paths: DO NOT commit them to a public repo. By default they live in the global folder `~/.claude/session-handoff/` (outside any repo). If you set a relative `handoffDir` under `.claude/`, the skill reminds you to add it to `.gitignore` (it does not edit it for you); for `docs/handoff` the decision is yours.
+- GitNexus (`gitnexusIndex: auto`): only runs when the user is detected to use GitNexus, and only indexes the repo/submodule being worked on.
+- Whether the skill follows the decision-line format, marks `superseded` and reads only related handoffs depends on Claude following its instructions; the CLI only reads and checks, it does not enforce.
 
-## Cài đặt
+## Install
 
-Khuyến nghị: cài từ GitHub (cùng lệnh trên Windows, macOS, Linux):
+Requires Node >= 22.18 on PATH (it runs prebuilt JS, no build needed). Same commands on Windows, macOS and Linux:
 
 ```
-claude plugin marketplace add https://github.com/havv-workspaces/session-handoff.git#dev
+claude plugin marketplace add https://github.com/havv-workspaces/session-handoff.git
 claude plugin install session-handoff@session-handoff-marketplace
 ```
 
-Cập nhật bản mới: `claude plugin update session-handoff@session-handoff-marketplace`. Hoặc trong khung chat: `/plugin marketplace add <nguồn>` rồi `/plugin install session-handoff@session-handoff-marketplace`.
+Update: `claude plugin update session-handoff@session-handoff-marketplace`. Or in a chat: `/plugin marketplace add <source>` then `/plugin install session-handoff@session-handoff-marketplace`. Installing from a local folder (`claude plugin marketplace add <path>`) can fail on Windows with EPERM while copying if the folder contains `node_modules` (only needed for development); delete it or use a clean clone. Validate the manifest with `claude plugin validate <path>`.
 
-Cài từ thư mục cục bộ (`claude plugin marketplace add <đường-dẫn>`): trên Windows có thể gặp lỗi EPERM khi sao chép nếu thư mục có `node_modules` (chỉ cần cho phát triển; plugin chạy không cần dependency). Xoá `node_modules` hoặc dùng bản clone sạch rồi cài lại. Cần Node >= 22.18 trong PATH (chạy TypeScript trực tiếp, không build). Kiểm tra manifest: `claude plugin validate <đường-dẫn>`.
+## Configuration
 
-## Cấu hình
+Precedence: `<project>/.claude/session-handoff.json` > `~/.claude/session-handoff.json` > defaults. Invalid values are ignored (the default is used) and a warning appears in the hook output; the hook never crashes. Unknown keys are ignored.
 
-Thứ tự ưu tiên: `<project>/.claude/session-handoff.json` > `~/.claude/session-handoff.json` > mặc định. Giá trị sai bị bỏ qua (dùng mặc định) và cảnh báo hiện trong output của hook; hook không bao giờ crash. Khoá lạ được bỏ qua.
-
-| Khoá | Mặc định | Ý nghĩa |
+| Key | Default | Meaning |
 |---|---|---|
 | `mode` | `remind` | `off` / `remind` / `auto` |
-| `remindAt` | `70` | % ngữ cảnh để nhắc, (0,100], phải < `autoAt` |
-| `autoAt` | `85` | % để chỉ thị Claude chạy `handoff` (mode `auto`) |
-| `contextWindow` | `1000000` | Số token (>= 1000), hoặc bảng theo model: `{ "default": 1000000, "haiku": 200000 }` (khớp chuỗi con, dài nhất thắng) |
-| `maxChain` | `3` | Số phiên tối đa trong một chuỗi nối tiếp, 1..20 (phiên gốc tính 1) |
-| `continue` | `false` | Tự mở phiên mới sau handoff ở mode `auto` |
-| `continueMode` | `headless` | `headless` (nền, không tương tác, có log) hoặc `terminal` (cửa sổ terminal tương tác). Thêm ở 0.1.2 |
-| `handoffDir` | `~/.claude/session-handoff` | Nơi lưu. `~`/tuyệt đối = toàn cục: `<handoffDir>/<projectSlug>/` (ví dụ `node-apps-agentdeck`), `_shared.md` ở `<handoffDir>/<tên-repo-gốc>/`. Tương đối = tính từ gốc repo. Không có `..`, không phải thư mục hệ thống |
-| `perSubmodule` | `false` | Chỉ với `handoffDir` tương đối: trong submodule ghi vào `<submodule>/<handoffDir>`; `_shared.md` ở repo gốc |
-| `archiveAfterDays` | `30` | Số nguyên 1..3650: `prune` liệt kê handoff `done` quá số ngày này (và snapshot/log/resume/launcher cũ) làm ứng viên lưu trữ. Thêm ở 0.2.0 |
-| `maxHandoffTokens` | `3000` | Số nguyên 500..50000: ngân sách token (ước lượng ký tự/3,2) cho một handoff; `budget`/`prune` cảnh báo khi vượt. Thêm ở 0.2.0 |
-| `gitnexusIndex` | `off` | `auto`: chạy `gitnexus analyze` khi phát hiện user dùng GitNexus (có `.gitnexus/` hoặc lệnh trong PATH) |
-| `language` | `auto` | Ngôn ngữ nội dung handoff: `auto` (theo user), `vi`, `en` |
+| `remindAt` | `70` | context % that triggers a reminder, (0,100], must be < `autoAt` |
+| `autoAt` | `85` | % at which Claude is told to run `handoff` (`auto` mode) |
+| `contextWindow` | `1000000` | token count (>= 1000), or a per-model table `{ "default": 1000000, "haiku": 200000 }` (substring match, longest wins) |
+| `maxChain` | `3` | max sessions in a continuation chain, 1..20 (the original counts as 1) |
+| `continue` | `false` | open the next session automatically after a handoff in `auto` mode |
+| `continueMode` | `headless` | `headless` (background, non-interactive, logged) or `terminal` (interactive window) |
+| `handoffDir` | `~/.claude/session-handoff` | where handoffs are stored. `~`/absolute = global: `<handoffDir>/<projectSlug>/`, with `_shared.md` in `<handoffDir>/<root-repo-name>/`. Relative = from the repo root. No `..`, not a system folder |
+| `perSubmodule` | `false` | relative `handoffDir` only: inside a submodule write to `<submodule>/<handoffDir>`; `_shared.md` stays at the root repo |
+| `archiveAfterDays` | `30` | integer 1..3650: `prune` lists `done` handoffs older than this (and old snapshots/logs/resume/launcher files) as archive candidates |
+| `maxHandoffTokens` | `3000` | integer 500..50000: estimated token budget for one handoff; `budget`/`prune` warn above it |
+| `gitnexusIndex` | `off` | `auto`: run `gitnexus analyze` when GitNexus is detected (a `.gitnexus/` folder or the command on PATH) |
+| `language` | `auto` | language of handoff content: `auto` (follow the user), `vi`, `en` |
 
-Ví dụ của chủ repo: `{ "handoffDir": "docs/handoff", "perSubmodule": true, "mode": "auto" }`. Ví dụ dùng mặc định toàn cục cho model 200K: `{ "contextWindow": 200000 }`. Ghi đè thư mục một lần: `handoff.ts resolve --dir <đường dẫn>` (skill `handoff` tự truyền khi CLAUDE.md của repo chỉ định thư mục). Hợp đồng cấu hình đầy đủ: [docs/config.md](docs/config.md) và [schema/session-handoff.config.schema.json](schema/session-handoff.config.schema.json).
+Note on `contextWindow`: the default is 1,000,000 for every model. A 200K model needs `contextWindow: 200000` (or a per-model table), otherwise the % reads lower than reality and thresholds arrive late. Full contract: [docs/config.md](docs/config.md) and [schema/session-handoff.config.schema.json](schema/session-handoff.config.schema.json).
 
-Lưu ý `contextWindow`: mặc định 1.000.000 cho mọi model. Model 200K cần đặt `contextWindow: 200000` (hoặc bảng theo model), nếu không % sẽ thấp hơn thực tế và ngưỡng đến muộn.
+## Not yet verified
 
-## Giả định chưa kiểm chứng
+1. The hook stdin contains `session_id`, `transcript_path`, `cwd`, `hook_event_name`, `stop_hook_active`; PreCompact has `trigger`, SessionEnd has `reason`.
+2. `${CLAUDE_PLUGIN_ROOT}` is expanded in `hooks/hooks.json`. In SKILL.md it may not be; the skill has relative-path and hook-provided fallbacks.
+3. The JSON outputs `systemMessage`, `decision: "block"` + `reason`, `hookSpecificOutput.additionalContext` are handled as designed (including `additionalContext` for PostToolUse and `systemMessage` for PreCompact).
+4. The transcript line format (key names were checked against one real transcript; it can change between versions).
+5. VERIFIED: `claude -p` reads its prompt from STDIN (Windows, `claude.exe`). NOT verified: `claude '<prompt>'` (positional starting prompt) in the launcher's interactive mode; the macOS/Linux terminal openers; `claude.cmd` through `shell:true`.
+6. The `SESSION_HANDOFF_CHAIN` environment variable is inherited by `claude`'s child processes (Bash tool).
+7. `gitnexus detect-changes --scope compare --base-ref <sha>` is the right syntax for the real GitNexus CLI (best effort, covered by a mock test); `git diff --name-status <sha>..HEAD` on macOS/Linux.
+8. `handoff-status` takes the latest transcript of the current folder, which can be wrong with several sessions open.
+- Tested on Windows only.
 
-1. Stdin của hook có `session_id`, `transcript_path`, `cwd`, `hook_event_name`, `stop_hook_active`; PreCompact có `trigger`, SessionEnd có `reason`.
-2. `${CLAUDE_PLUGIN_ROOT}` được mở rộng trong `hooks/hooks.json` (superpowers dùng cách này). Trong SKILL.md biến này có thể không mở rộng; skill có phương án đường dẫn tương đối và đường dẫn do hook đưa vào.
-3. Output JSON `systemMessage`, `decision: "block"` + `reason`, `hookSpecificOutput.additionalContext` được xử lý như thiết kế. Đặc biệt: PostToolUse hỗ trợ `additionalContext` trong bản Claude Code của user; PreCompact hiển thị được `systemMessage`; hook SessionEnd/PreCompact chạy với timeout khai báo.
-4. Định dạng dòng transcript (đã đối chiếu tên khoá với một transcript thật trên máy dev, có thể đổi theo phiên bản).
-5. ĐÃ kiểm chứng bởi user: `claude -p` đọc prompt từ STDIN (Windows, claude.exe). CHƯA: `claude '<prompt>'` (prompt khởi đầu là đối số vị trí) ở chế độ tương tác của launcher; bộ mở terminal trên macOS/Linux (`open -a Terminal`, `gnome-terminal -- <launcher>`...); `claude.cmd` qua `shell:true`.
-6. Biến môi trường `SESSION_HANDOFF_CHAIN` được các tiến trình con của `claude` (Bash tool) thừa kế.
-7. `gitnexus detect-changes --scope compare --base-ref <sha>` đúng cú pháp CLI GitNexus thật (best-effort, có test mock); `git diff --name-status <sha>..HEAD` chạy trên máy macOS/Linux.
-8. `handoff-status` lấy transcript mới nhất của thư mục hiện tại, có thể sai khi mở nhiều phiên.
-
-## Phát triển
+## Development
 
 ```
 corepack pnpm install --ignore-workspace
-corepack pnpm test         # node:test, offline, tự dọn thư mục tạm và không đụng ~/.claude thật
+corepack pnpm test         # node:test, offline, cleans its temp dirs, never touches the real ~/.claude
 corepack pnpm typecheck
-corepack pnpm validate     # cấu trúc plugin
-corepack pnpm build        # đóng gói scripts/*.ts -> dist/*.js (esbuild)
+corepack pnpm validate     # plugin structure
+corepack pnpm build        # bundle scripts/*.ts -> dist/*.js (esbuild)
 ```
 
-Tiêu chí hoàn thành: [docs/design.md](docs/design.md). Cấu hình: [docs/config.md](docs/config.md). Bố cục: `.claude-plugin/`, `hooks/`, `skills/`, `scripts/` (nguồn TypeScript, +`lib/`), `dist/` (JS đóng gói sẵn, commit), `schema/`, `test/`, `docs/`.
+Layout: `.claude-plugin/`, `hooks/`, `skills/`, `scripts/` (TypeScript sources + `lib/`), `dist/` (prebuilt JS, committed), `schema/`, `test/`, `docs/`. Design and definition of done: [docs/design.md](docs/design.md).
 
-**Khi sửa mã:** chỉ sửa `.ts` trong `scripts/`, rồi chạy `corepack pnpm build` và commit cả `dist/` (hook và skill chạy `dist/*.js`; bản cài từ marketplace không có bước build lẫn node_modules). Test `dist/ is up to date` sẽ fail nếu dist lệch nguồn. Lý do dùng bản đóng gói: Node phải strip type của `.ts` mỗi lần (~100 ms, ~72 MB mỗi hook, mà PostToolUse chạy sau mỗi tool call); bản `dist` ~43-60 ms, ~51-59 MB (số đo ở docs/design.md).
+**When changing code:** edit only the `.ts` files in `scripts/`, then run `corepack pnpm build` and commit `dist/` too (hooks and skills run `dist/*.js`; a marketplace install has no build step and no `node_modules`). The `dist/ is up to date` test fails if dist drifts from the sources. The bundle is used because Node would otherwise strip types from `.ts` on every call (~100 ms, ~72 MB per hook, and PostToolUse runs after every tool call); the bundle is ~43-60 ms, ~51-59 MB (measurements in docs/design.md).
 
-## English summary
-
-A Claude Code plugin that watches context usage through local Node hooks (Stop, UserPromptSubmit, PostToolUse with throttling, PreCompact, SessionEnd), reading only numeric usage fields from the transcript tail. At `remindAt` it tells the user and Claude to consider `/compact` or `/clear` with a reason; in `auto` mode at `autoAt` it tells Claude to run the `handoff` skill (structured handoff file, `INDEX.md`, shared `_shared.md`, resume prompt) and optionally (`continue: true`) starts the next session either headless (`claude -p`, prompt via stdin, output in `<slug>.next.log`) or in an interactive terminal via a fixed launcher script (`continueMode: terminal`), bounded by `maxChain` and a no-change check. PreCompact/SessionEnd write a facts-only snapshot when no recent handoff exists (not a substitute for a handoff). Hooks cannot type `/compact` or `/clear`. Handoffs, logs and snapshots contain conversation-derived data: keep them out of public repos. Install: `claude plugin marketplace add https://github.com/havv-workspaces/session-handoff.git#dev`, then `claude plugin install session-handoff@session-handoff-marketplace` (installing from a local folder containing `node_modules` may fail with EPERM on Windows). Since 0.2.0 it also keeps memory lean: decisions are one-line entries with status and git anchors (files + HEAD), INDEX.md has tags/area/status, `stale` flags decisions whose anchor files changed (git first, GitNexus only as a hint), `budget` estimates tokens (characters / 3.2), and `prune` lists archive candidates (dry run by default; `--confirm` only moves files to `archive/`, nothing is ever deleted). Only the stdin behavior of `claude -p` on Windows has been verified against a real Claude Code; see "Giả định chưa kiểm chứng".
+Releases: `.github/workflows/version-bump.yml` bumps the patch version on `dev` once per release cycle (it updates `package.json`, `plugin.json` and `marketplace.json` together); `.github/workflows/release.yml` publishes a GitHub Release once a day when the version on `main` has no tag yet.
 
 ## License
 
-Personal use only, all rights reserved (see LICENSE).
+[MIT](LICENSE) © 2026 Vu Van Ha

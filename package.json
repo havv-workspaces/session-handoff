@@ -2,6 +2,7 @@
   "name": "session-handoff",
   "version": "0.2.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "Claude Code plugin: context-threshold hook + handoff skills",
   "engines": {

@@ -5,3 +5,6 @@ coverage/
 !.env.example
 .gitnexus/
 .claude/handoff/
+
+# local Claude Code settings (never publish)
+.claude/
