@@ -29,6 +29,7 @@
 - Mã phải không phụ thuộc OS: dùng `path.join`, `spawn` với mảng tham số, không shell, không lệnh riêng OS.
 - Hook CHỈ đọc trường số liệu của transcript (`message.usage`, `model`, `timestamp`, `isSidechain`); KHÔNG đọc/ghi/log nội dung hội thoại. Test dùng chuỗi SENTINEL để chứng minh.
 - Không chạy `claude -p` thật trong test (tốn lượt dùng): mock spawn.
+- Test TỰ DỌN: mọi thư mục tạm tạo bằng `tmp()` trong `test/helpers.ts` (không gọi `mkdtemp`/`os.tmpdir()` trực tiếp); helper xoá đúng các thư mục nó tạo khi tiến trình test thoát và fail nếu còn sót hoặc nếu test ghi vào `~/.claude/session-handoff` thật. Test luôn dùng `isolatedEnv()` (HOME/USERPROFILE/CLAUDE_CONFIG_DIR/state tạm).
 - `dist/hook.js` và `dist/handoff.js` là JS đóng gói sẵn từ `scripts/hook.ts` / `scripts/handoff.ts` (hook chạy sau MỖI tool call nên phải khởi động nhanh; bản cài từ marketplace không có bước build và không có node_modules). KHÔNG sửa tay `dist/`: sửa `.ts`, chạy `corepack pnpm build`, commit cả `dist/`. Test `test/dist.test.ts` fail nếu dist lệch nguồn.
 - Đường nóng của hook (PostToolUse) phải nhẹ: không import/khởi tạo module không dùng (nạp lười `child_process`, `crypto` qua `scripts/lib/lazy.ts`), kiểm throttle trước khi nạp config.
 - Lệnh: `corepack pnpm install --ignore-workspace` (pnpm có thể báo ignored build scripts của esbuild; bỏ qua được), `corepack pnpm build`, `corepack pnpm test`, `corepack pnpm typecheck`, `corepack pnpm validate`.

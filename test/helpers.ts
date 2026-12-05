@@ -4,9 +4,60 @@ import path from 'node:path';
 
 export const SENTINEL = 'SENTINEL_SECRET_CONVERSATION_TEXT_9f3a';
 
-export function tmp(): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'sh-test-'));
+// ---- test hygiene -------------------------------------------------------------------------------------------
+// Every temp directory is created through tmp() and remembered. When the test process exits (pass or fail) exactly
+// the directories THIS process created are removed; nothing is ever deleted by name pattern. node:test runs each
+// test file in its own process, and this module is loaded by each of them, so every file cleans up after itself.
+const created: string[] = [];
+
+/** Removes every directory this process created. Returns the ones that could not be removed. */
+export function cleanupTemp(): string[] {
+  const left: string[] = [];
+  for (const dir of created.splice(0)) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } catch {
+      /* reported below */
+    }
+    if (fs.existsSync(dir)) left.push(dir);
+  }
+  return left;
 }
+
+export function tmp(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sh-test-'));
+  created.push(dir);
+  return dir;
+}
+
+/** Files under the user's REAL ~/.claude/session-handoff (tests must never write there). state.json belongs to live hooks. */
+function realHomeListing(): Set<string> {
+  const root = path.join(os.homedir(), '.claude', 'session-handoff');
+  const out = new Set<string>();
+  const walk = (d: string) => {
+    try {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        const f = path.join(d, e.name);
+        if (e.isDirectory()) walk(f);
+        else if (e.name !== 'state.json' && !e.name.endsWith('.tmp')) out.add(f);
+      }
+    } catch {
+      /* directory does not exist */
+    }
+  };
+  walk(root);
+  return out;
+}
+
+const homeBefore = realHomeListing();
+
+process.on('exit', () => {
+  const left = cleanupTemp();
+  const leaked = [...realHomeListing()].filter((f) => !homeBefore.has(f));
+  if (left.length) process.stderr.write(`TEST HYGIENE: could not remove temp directories: ${left.join(', ')}\n`);
+  if (leaked.length) process.stderr.write(`TEST HYGIENE: tests wrote into the real home: ${leaked.join(', ')}\n`);
+  if (left.length || leaked.length) process.exitCode = 1;
+});
 
 export function write(file: string, text: string): string {
   fs.mkdirSync(path.dirname(file), { recursive: true });

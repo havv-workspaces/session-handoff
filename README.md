@@ -106,7 +106,7 @@ Lưu ý `contextWindow`: mặc định 1.000.000 cho mọi model. Model 200K c�
 
 ```
 corepack pnpm install --ignore-workspace
-corepack pnpm test         # node:test, offline
+corepack pnpm test         # node:test, offline, tự dọn thư mục tạm và không đụng ~/.claude thật
 corepack pnpm typecheck
 corepack pnpm validate     # cấu trúc plugin
 corepack pnpm build        # đóng gói scripts/*.ts -> dist/*.js (esbuild)

@@ -129,3 +129,13 @@ Tính năng vệ sinh bộ nhớ chỉ nằm trong `dist/handoff.js` (CLI); `dis
 | PostToolUse, mode off | 44 / 45 | 54,1 | 42 / 49 | 51,1 |
 
 Không có hồi quy (chênh lệch nằm trong dao động đo giữa các lần chạy, ~3 ms và ~3 MB); mục tiêu throttle <= ~60 ms và <= ~58 MB vẫn đạt.
+
+## Quy ước test: tự dọn
+
+Nguyên nhân sự cố: `test/helpers.ts` chỉ gọi `mkdtempSync` và không bao giờ xoá, nên mỗi lần chạy suite để lại hàng chục thư mục `sh-test-*` trong thư mục tạm của hệ điều hành (tích tụ hàng nghìn thư mục).
+
+- Mọi thư mục tạm của test phải tạo qua `tmp()` trong `test/helpers.ts` (không gọi `mkdtemp`/`os.tmpdir()` trực tiếp); `tmp()` ghi nhớ từng thư mục.
+- Khi tiến trình test kết thúc (đạt hay lỗi), handler `exit` xoá ĐÚNG các thư mục tiến trình đó đã tạo (`rmSync` có `maxRetries`/`retryDelay` cho EBUSY trên Windows). `node --test` chạy mỗi file trong một tiến trình riêng và mỗi file nạp `helpers.ts`, nên mọi file tự dọn. Không bao giờ xoá theo mẫu tên.
+- Bảo vệ chống tái diễn: nếu sau khi dọn vẫn còn thư mục, tiến trình test thoát với mã 1 (file test đó FAIL) và in `TEST HYGIENE`. `test/hygiene-tests.test.ts` kiểm chứng `cleanupTemp()` và rằng thư mục không do `tmp()` tạo thì không bị đụng tới.
+- Test không được ghi vào thư mục home thật: mọi test dùng `isolatedEnv()` (HOME, USERPROFILE, CLAUDE_CONFIG_DIR, SESSION_HANDOFF_STATE_DIR tạm). `helpers.ts` liệt kê `~/.claude/session-handoff` thật trước và sau mỗi tiến trình test và FAIL nếu có file mới (trừ `state.json` của hook thật đang chạy trên máy; nếu bạn đồng thời lưu handoff thật vào thư mục đó khi chạy test thì có thể báo nhầm).
+- Kiểm chứng bằng số (Windows, thư mục tạm của user): đếm `sh-test-*` trước = 45 (rác từ các lần chạy cũ, không bị xoá vì không do lần chạy này tạo), chạy cả suite 2 lần, đếm sau = 45; chênh lệch 0.
