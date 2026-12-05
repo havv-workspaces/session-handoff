@@ -30,7 +30,7 @@ File `<repo>/.claude/session-handoff.json` nằm trong repo nên có thể do ng
 | `maxChain` | số nguyên 1..20 | `3` | số phiên tối đa trong chuỗi, tính cả phiên gốc |
 | `archiveAfterDays` | số nguyên 1..3650 | `30` | `prune` liệt kê handoff `done` quá số ngày này (và snapshot/log/resume/launcher cũ) làm ứng viên lưu trữ; thêm ở 0.2.0 |
 | `maxHandoffTokens` | số nguyên 500..50000 | `3000` | ngân sách token cho một handoff (ước lượng ký tự/3,2); `budget`/`prune` cảnh báo khi vượt; thêm ở 0.2.0 |
-| `continue` | boolean | `false` | tự mở phiên headless khi `mode: auto` |
+| `continue` | boolean | `false` | tự mở phiên kế tiếp (theo `continueMode`) khi `mode: auto` |
 | `handoffDir` | chuỗi không rỗng, không có đoạn `..` | `~/.claude/session-handoff` | xem dưới |
 | `perSubmodule` | boolean | `false` | chỉ có nghĩa với `handoffDir` tương đối |
 | `gitnexusIndex` | `off` \| `auto` | `off` | |
