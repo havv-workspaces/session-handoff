@@ -5,7 +5,8 @@ coverage/
 !.env.example
 .gitnexus/
 .claude/handoff/
-docs/
+docs/handoff/
+docs/superpowers/
 
 # local Claude Code settings (never publish)
 .claude/
