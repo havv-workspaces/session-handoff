@@ -8,6 +8,7 @@ import type { SpawnOptions } from 'node:child_process';
 import { CHAIN_ENV, isSafePath } from './chain.ts';
 import type { ChainInfo, SpawnFn, SpawnedChild } from './chain.ts';
 import { whichExe } from './gitnexus.ts';
+import { isInsideDir, samePath, writeFileSafe } from './pathutil.ts';
 
 export function launcherExt(platform: NodeJS.Platform): string {
   return platform === 'win32' ? 'cmd' : platform === 'darwin' ? 'command' : 'sh';
@@ -24,15 +25,20 @@ export interface LauncherInput {
   resumeFile: string;
   chain: ChainInfo | null; // null: start a fresh chain (no env line)
   nextDepth: number;
+  /** win32 only: absolute path of claude (see resolveLauncherClaude); the launcher never searches the cwd or PATH for it */
+  claudePath?: string | null;
 }
 
 /** Returns the launcher text, or null when a path is not safe to embed. */
 export function launcherContent(i: LauncherInput): string | null {
   if (!isSafePath(i.cwd) || !isSafePath(i.resumeFile)) return null;
   const prompt = startPrompt(i.resumeFile);
+  if (i.platform === 'win32' && !(i.claudePath && path.win32.isAbsolute(i.claudePath) && isSafePath(i.claudePath))) return null;
   const env = i.chain ? `${CHAIN_ENV}=${i.chain.chainId}:${i.nextDepth}` : null;
   if (i.platform === 'win32') {
-    return ['@echo off', `cd /d "${i.cwd}"`, ...(env ? [`set ${env}`] : []), `call claude "${prompt}"`, ''].join('\r\n');
+    // cmd.exe looks in the cwd before PATH: the repo (cwd) must never be able to supply claude.cmd/claude.bat,
+    // so claude is called by absolute path and the implicit current-directory lookup is switched off as well.
+    return ['@echo off', 'set NoDefaultCurrentDirectoryInExePath=1', `cd /d "${i.cwd}"`, ...(env ? [`set ${env}`] : []), `call "${i.claudePath}" "${prompt}"`, ''].join('\r\n');
   }
   return ['#!/bin/sh', `cd '${i.cwd}' || exit 1`, ...(env ? [`export ${env}`] : []), `exec claude '${prompt}'`, ''].join('\n');
 }
@@ -40,11 +46,11 @@ export function launcherContent(i: LauncherInput): string | null {
 /** Writes <handoff>.continue.<ext> next to the handoff. Returns its path, or null (with reason) when unsafe. */
 export function writeLauncher(handoffFile: string, i: LauncherInput): { file: string | null; reason?: string } {
   const text = launcherContent(i);
-  if (text === null) return { file: null, reason: 'a path contains characters that are unsafe in a launcher script' };
+  if (text === null) return { file: null, reason: i.platform === 'win32' && !i.claudePath ? 'claude could not be resolved to a safe absolute path' : 'a path contains characters that are unsafe in a launcher script' };
   const file = handoffFile.replace(/\.md$/, `.continue.${launcherExt(i.platform)}`);
   if (!isSafePath(file)) return { file: null, reason: 'launcher path is unsafe' };
-  fs.writeFileSync(file, text);
-  if (i.platform !== 'win32') fs.chmodSync(file, 0o755);
+  if (samePath(file, handoffFile)) return { file: null, reason: 'launcher path equals the handoff file' };
+  writeFileSafe(file, text, i.platform === 'win32' ? undefined : 0o755);
   return { file };
 }
 
@@ -89,3 +95,25 @@ export const defaultWhich = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) 
   const p = whichExe(name, env, platform);
   return p ? path.resolve(p) : null;
 };
+
+/**
+ * Absolute claude path for a Windows launcher: only absolute PATH entries that are not inside the repo,
+ * PATHEXT order (.cmd/.exe/...) before an extensionless shim, and only paths the launcher allow-list accepts.
+ */
+export function resolveLauncherClaude(env: NodeJS.ProcessEnv, platform: NodeJS.Platform, scopeRoot: string): string | null {
+  if (platform !== 'win32') return null;
+  const exts = [...(env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean), ''];
+  for (const dir of (env.PATH ?? env.Path ?? '').split(';').filter(Boolean)) {
+    if (!path.win32.isAbsolute(dir) || dir.includes('"')) continue;
+    if (samePath(dir, scopeRoot) || isInsideDir(dir, scopeRoot)) continue;
+    for (const ext of exts) {
+      const f = path.win32.join(dir, 'claude' + ext);
+      try {
+        if (fs.statSync(f).isFile() && isSafePath(f)) return f;
+      } catch {
+        /* next */
+      }
+    }
+  }
+  return null;
+}

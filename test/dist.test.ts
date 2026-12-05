@@ -36,7 +36,7 @@ function fixture() {
   const root = tmp();
   const env = { ...isolatedEnv(root), CLAUDE_PROJECT_DIR: path.join(root, 'proj') };
   fs.mkdirSync(path.join(root, 'proj', '.git'), { recursive: true });
-  write(path.join(root, 'proj', '.claude', 'session-handoff.json'), JSON.stringify({ contextWindow: 200000 }));
+  write(path.join(root, 'home', 'session-handoff.json'), JSON.stringify({ contextWindow: 200000 }));
   const transcript = write(path.join(root, 't.jsonl'), assistant(150000) + '\n');
   return { root, env, transcript, cwd: path.join(root, 'proj') };
 }

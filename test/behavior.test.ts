@@ -86,16 +86,16 @@ test('mode off is silent; chain limit mentioned in auto directive', () => {
 test('end to end through runHook: fires once, state persisted, invalid config reported', () => {
   const root = tmp();
   const env = { ...isolatedEnv(root), CLAUDE_PROJECT_DIR: path.join(root, 'proj') };
-  write(path.join(root, 'proj', '.claude', 'session-handoff.json'), JSON.stringify({ contextWindow: 200000 }));
+  write(path.join(root, 'home', 'session-handoff.json'), JSON.stringify({ contextWindow: 200000 }));
   const t = transcript(root, [userLine(), assistant(150000)]); // 75% of 200000
   const input = JSON.stringify({ session_id: 'sess-1', transcript_path: t, cwd: root, hook_event_name: 'Stop' });
   const first = JSON.parse(runHook(input, env).stdout);
   assert.match(first.systemMessage, /75%/);
   assert.equal(runHook(input, env).stdout, '');
-  write(path.join(root, 'proj', '.claude', 'session-handoff.json'), '{bad');
+  write(path.join(root, 'home', 'session-handoff.json'), '{bad');
   assert.match(JSON.parse(runHook(input, env).stdout).systemMessage, /invalid JSON/);
   const off = { ...env, CLAUDE_CONFIG_DIR: path.join(root, 'home2') };
-  write(path.join(root, 'proj', '.claude', 'session-handoff.json'), JSON.stringify({ mode: 'off' }));
+  write(path.join(root, 'home', 'session-handoff.json'), JSON.stringify({ mode: 'off' }));
   assert.equal(runHook(input, off).stdout, '');
 });
 
@@ -162,7 +162,7 @@ function handoffRepo(config: Record<string, unknown>) {
   const root = tmp();
   const env = { ...isolatedEnv(root), CLAUDE_PROJECT_DIR: path.join(root, 'proj') };
   fs.mkdirSync(path.join(root, 'proj', '.git'), { recursive: true });
-  write(path.join(root, 'proj', '.claude', 'session-handoff.json'), JSON.stringify(config));
+  write(path.join(root, 'home', 'session-handoff.json'), JSON.stringify(config));
   return { root, env, cwd: path.join(root, 'proj') };
 }
 

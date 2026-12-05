@@ -7,6 +7,7 @@ import type { Config } from './config.ts';
 import { contextWindowFor } from './config.ts';
 import type { HookInput } from './decide.ts';
 import { resolveHandoff } from './paths.ts';
+import { writeFileSafe } from './pathutil.ts';
 import { readLatestUsage } from './usage.ts';
 
 export const RECENT_MS = 30 * 60 * 1000;
@@ -118,7 +119,7 @@ export function safetyNet(o: {
     '',
   ];
   fs.mkdirSync(r.dir, { recursive: true });
-  fs.writeFileSync(file, lines.join('\n'));
+  writeFileSafe(file, lines.join('\n'));
   for (const old of snapshotFiles(r.dir).slice(MAX_SNAPSHOTS)) {
     try {
       fs.unlinkSync(old);

@@ -3,6 +3,7 @@
 // are read as-is (tags/area empty, anchors 0) and rewritten in the new layout on the next update.
 import fs from 'node:fs';
 import path from 'node:path';
+import { writeFileSafe } from './pathutil.ts';
 
 export const SLUG = /^[a-z0-9][a-z0-9._-]{0,79}$/;
 export const STATUSES = ['in-progress', 'done', 'blocked', 'superseded', 'archived'] as const;
@@ -85,7 +86,7 @@ export function readIndex(dir: string): IndexRow[] {
 function writeIndex(dir: string, rows: IndexRow[]): string {
   const file = path.join(dir, 'INDEX.md');
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(file, HEADER + rows.map(render).join('\n') + (rows.length ? '\n' : ''));
+  writeFileSafe(file, HEADER + rows.map(render).join('\n') + (rows.length ? '\n' : ''));
   return file;
 }
 

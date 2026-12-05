@@ -15,7 +15,7 @@ function setup(config: Record<string, unknown> = {}) {
   const root = tmp();
   const env = { ...isolatedEnv(root), CLAUDE_PROJECT_DIR: path.join(root, 'proj'), SECRET_ENV_VALUE: 'ENVSECRET_12345' };
   fs.mkdirSync(path.join(root, 'proj', '.git'), { recursive: true });
-  write(path.join(root, 'proj', '.claude', 'session-handoff.json'), JSON.stringify({ contextWindow: 200000, ...config }));
+  write(path.join(root, 'home', 'session-handoff.json'), JSON.stringify({ contextWindow: 200000, ...config }));
   const transcript = path.join(root, 't.jsonl');
   write(transcript, '');
   const cwd = path.join(root, 'proj');

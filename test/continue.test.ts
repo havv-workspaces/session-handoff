@@ -59,8 +59,8 @@ test('launcher content per OS: fixed command, safe paths, env line only with a c
   const sh = launcherContent({ ...base, platform: 'linux' })!;
   assert.match(sh, /^#!\/bin\/sh\ncd '\/home\/u\/proj' \|\| exit 1\nexport SESSION_HANDOFF_CHAIN=c-1:1\nexec claude 'Continue the previous session\. Read \/home\/u\/h\/job\.resume\.md and follow it\.'\n$/);
   assert.equal(launcherContent({ ...base, platform: 'darwin' }), sh);
-  const win = launcherContent({ platform: 'win32', cwd: 'C:\\Users\\a b\\proj', resumeFile: 'C:\\h\\job.resume.md', chain: { chainId: 'c-1', depth: 0 }, nextDepth: 1 })!;
-  assert.equal(win, ['@echo off', 'cd /d "C:\\Users\\a b\\proj"', `set ${CHAIN_ENV}=c-1:1`, 'call claude "Continue the previous session. Read C:\\h\\job.resume.md and follow it."', ''].join('\r\n'));
+  const win = launcherContent({ platform: 'win32', cwd: 'C:\\Users\\a b\\proj', resumeFile: 'C:\\h\\job.resume.md', chain: { chainId: 'c-1', depth: 0 }, nextDepth: 1, claudePath: 'C:\\Tools\\npm\\claude.cmd' })!;
+  assert.equal(win, ['@echo off', 'set NoDefaultCurrentDirectoryInExePath=1', 'cd /d "C:\\Users\\a b\\proj"', `set ${CHAIN_ENV}=c-1:1`, 'call "C:\\Tools\\npm\\claude.cmd" "Continue the previous session. Read C:\\h\\job.resume.md and follow it."', ''].join('\r\n'));
   assert.equal(launcherContent({ ...base, chain: null, platform: 'linux' })!.includes(CHAIN_ENV), false);
   for (const text of [sh, win]) {
     const body = text.replace(/#!\/bin\/sh|"[^"\n]*"|'[^'\n]*'/g, ''); // quotes themselves are the fixed wrapper
@@ -74,7 +74,7 @@ test('launcher content per OS: fixed command, safe paths, env line only with a c
 test('launcher refuses unsafe paths', () => {
   for (const bad of ['/a&b', '/a%b', '/a^b', '/a"b', '/a(b)', '/a`b', '/a$b', '/a;b', "/a'b", '/a!b']) {
     assert.equal(launcherContent({ platform: 'linux', cwd: bad, resumeFile: '/ok/r.md', chain: null, nextDepth: 1 }), null, bad);
-    assert.equal(launcherContent({ platform: 'win32', cwd: 'C:\\ok', resumeFile: bad, chain: null, nextDepth: 1 }), null, bad);
+    assert.equal(launcherContent({ platform: 'win32', cwd: 'C:\\ok', resumeFile: bad, chain: null, nextDepth: 1, claudePath: 'C:\\c\\claude.cmd' }), null, bad);
   }
   const d = tmp();
   const h = path.join(d, 'job.md');
@@ -88,7 +88,7 @@ test('writeLauncher: name by OS, executable on posix', () => {
   const h = path.join(d, 'job.md');
   const input = { cwd: d, resumeFile: path.join(d, 'job.resume.md'), chain: null, nextDepth: 1 };
   for (const [plat, ext] of [['win32', 'cmd'], ['darwin', 'command'], ['linux', 'sh']] as const) {
-    const w = writeLauncher(h, { ...input, platform: plat });
+    const w = writeLauncher(h, { ...input, platform: plat, claudePath: 'C:\\c\\claude.cmd' });
     assert.equal(w.file, path.join(d, `job.continue.${ext}`));
     assert.ok(fs.existsSync(w.file!));
     if (plat !== 'win32' && process.platform !== 'win32') assert.ok((fs.statSync(w.file!).mode & 0o111) !== 0);
@@ -116,7 +116,7 @@ function repo(config: Record<string, unknown>) {
   const root = tmp();
   const env = { ...isolatedEnv(root), CLAUDE_PROJECT_DIR: path.join(root, 'proj'), SECRET_TOKEN: 'TOKEN_VALUE_XYZ' };
   fs.mkdirSync(path.join(root, 'proj', '.git'), { recursive: true });
-  write(path.join(root, 'proj', '.claude', 'session-handoff.json'), JSON.stringify(config));
+  write(path.join(root, 'home', 'session-handoff.json'), JSON.stringify(config));
   return { root, env, cwd: path.join(root, 'proj') };
 }
 
@@ -156,10 +156,10 @@ test('finish: continue off still writes the launcher and prints launcherFile', (
   const { env, cwd } = repo({ continue: false });
   const r = run('resolve', { slug: 'job' }, { env, cwd }) as { file: string };
   write(r.file, '# job');
-  const out = run('finish', { file: r.file }, { env, cwd, platform: 'win32', spawnFn: () => assert.fail('no spawn'), fingerprint: () => 'f' }) as { spawned: boolean; launcherFile: string };
+  const out = run('finish', { file: r.file }, { env, cwd, platform: 'win32', claudePath: 'C:\\Tools\\claude.cmd', spawnFn: () => assert.fail('no spawn'), fingerprint: () => 'f' }) as { spawned: boolean; launcherFile: string };
   assert.equal(out.spawned, false);
   assert.equal(out.launcherFile, r.file.replace(/\.md$/, '.continue.cmd'));
-  assert.match(fs.readFileSync(out.launcherFile, 'utf8'), /^@echo off\r\ncd \/d /);
+  assert.match(fs.readFileSync(out.launcherFile, 'utf8'), /^@echo off\r\nset NoDefaultCurrentDirectoryInExePath=1\r\ncd \/d [^\r\n]+\r\ncall "C:\\Tools\\claude\.cmd" "/);
 });
 
 test('finish headless: logFile reported, written next to the handoff; status shows latest log', () => {

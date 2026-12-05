@@ -4,6 +4,7 @@ import path from 'node:path';
 import { childProcess, nodeCrypto } from './lazy.ts';
 import type { ChildProcess, SpawnOptions } from 'node:child_process';
 import { whichExe } from './gitnexus.ts';
+import { openAppendSafe } from './pathutil.ts';
 import type { State } from './state.ts';
 
 export const CHAIN_ENV = 'SESSION_HANDOFF_CHAIN';
@@ -129,8 +130,8 @@ export function launch(spec: SpawnSpec, spawnFn: SpawnFn = (c, a, o) => childPro
     const options = { ...spec.options };
     if (spec.logFile) {
       rotateLog(spec.logFile);
-      fs.appendFileSync(spec.logFile, spec.logHeader ?? '');
-      fd = fs.openSync(spec.logFile, 'a');
+      fd = openAppendSafe(spec.logFile);
+      fs.writeSync(fd, spec.logHeader ?? '');
       options.stdio = ['pipe', fd, fd];
     }
     const child = spawnFn(spec.command, spec.args, options);

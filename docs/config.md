@@ -6,8 +6,17 @@ Công cụ khác (ví dụ trang cài đặt của agentdeck) có thể ghi file
 ## File và thứ tự ưu tiên
 
 mặc định < `~/.claude/session-handoff.json` (người dùng) < `<repo>/.claude/session-handoff.json` (project).
-Mỗi khoá được gộp riêng. `~` ở đây là thư mục `CLAUDE_CONFIG_DIR` nếu đặt, nếu không là `~/.claude`.
+Mỗi khoá được gộp riêng, TRỪ các khoá "chỉ cấu hình người dùng" (xem dưới). `~` ở đây là thư mục `CLAUDE_CONFIG_DIR` nếu đặt, nếu không là `~/.claude`.
 File là JSON thuần (BOM được chấp nhận). Khoá lạ được bỏ qua (reader chỉ cảnh báo). Giá trị sai bị bỏ, dùng mặc định, và cảnh báo hiện trong output của hook; không bao giờ crash.
+
+## Độ tin cậy của file project (sau 0.2.1)
+
+File `<repo>/.claude/session-handoff.json` nằm trong repo nên có thể do người khác viết (repo được clone). Vì vậy nó KHÔNG đáng tin:
+
+- Các khoá `mode`, `remindAt`, `autoAt`, `contextWindow`, `continue`, `continueMode`, `maxChain`, `gitnexusIndex` (quyết định phiên có tự chạy gì, khi nào) chỉ có hiệu lực khi nằm ở `~/.claude/session-handoff.json`. Trong file project chúng bị bỏ qua và có một cảnh báo cho mỗi khoá (không kiểm tra giá trị).
+- Khoá project-settable: `handoffDir` (chỉ đường dẫn TƯƠNG ĐỐI nằm trong repo, không `..`, không tuyệt đối, không `~`, không `.git`, không đi qua symlink/junction ra ngoài repo), `perSubmodule`, `language`, `archiveAfterDays`, `maxHandoffTokens`.
+- `handoffDir` trong file người dùng (và `--dir`) vẫn được là `~`/tuyệt đối nhưng bị chặn các vị trí nhạy cảm: `~/.claude/{commands,skills,agents,hooks,plugins}`, `~/.claude/settings*.json`, `~/.ssh`, `~/.config`, `~/.aws`, `~/.gnupg` (và cùng các thư mục đó dưới `CLAUDE_CONFIG_DIR`), so sánh theo realpath, không phân biệt hoa/thường trên Windows. Kiểm tra lại lúc resolve (thư mục cuối cùng, gồm cả `<projectSlug>`).
+- Văn bản cảnh báo (có thể vào output hiển thị cho model) được làm sạch: bỏ ký tự điều khiển/xuống dòng, giới hạn độ dài, tên khoá chỉ gồm `[A-Za-z0-9_.-]`.
 
 ## Khoá
 

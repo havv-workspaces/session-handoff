@@ -234,7 +234,7 @@ test('stale: GitNexus hint only when enabled and detected, best effort, fixed ar
   // off by default: no call
   assert.equal(stale({ gitnexusSpawn: spawn }).items[0].hint, undefined);
   assert.equal(calls.length, 0);
-  write(path.join(g.cwd, '.claude', 'session-handoff.json'), JSON.stringify({ handoffDir: 'docs/handoff', gitnexusIndex: 'auto' }));
+  write(path.join(g.root, 'home', 'session-handoff.json'), JSON.stringify({ handoffDir: 'docs/handoff', gitnexusIndex: 'auto' }));
   const hinted = stale({ gitnexusSpawn: spawn });
   assert.match(hinted.items[0].hint!, /hint only.*3 symbols affected/);
   assert.equal(calls.length, 1);

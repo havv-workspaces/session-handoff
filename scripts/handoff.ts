@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { buildResumePrompt, buildSpawnSpec, checkExecutable, currentChain, decideContinue, gitFingerprint, launch, resolveClaude } from './lib/chain.ts';
 import type { FingerprintFn, SpawnFn } from './lib/chain.ts';
-import { defaultWhich, openTerminal, terminalOpener, writeLauncher } from './lib/continue.ts';
+import { defaultWhich, launcherExt, openTerminal, resolveLauncherClaude, terminalOpener, writeLauncher } from './lib/continue.ts';
 import { claudeHome, contextWindowFor, loadConfig, normalizeHandoffDir } from './lib/config.ts';
 import { gitnexusDetectChanges, runGitnexusIndex } from './lib/gitnexus.ts';
 import type { SpawnSyncFn } from './lib/gitnexus.ts';
@@ -13,6 +13,7 @@ import { budget, listHandoffs, prune, related, runGit, staleCheck } from './lib/
 import type { GitRun } from './lib/hygiene.ts';
 import { readIndex, SLUG, STATUSES, updateIndex } from './lib/indexmd.ts';
 import { gitignoreSuggestion, resolveHandoff } from './lib/paths.ts';
+import { isInsideDir, isLink, samePath, writeFileSafe } from './lib/pathutil.ts';
 import { latestSnapshot } from './lib/snapshot.ts';
 import { loadState, saveState, stateFile } from './lib/state.ts';
 import { readLatestUsage } from './lib/usage.ts';
@@ -83,7 +84,7 @@ export function run(cmd: string, args: Args, deps: Deps = {}): unknown {
     if (typeof d !== 'string') throw new Error(`invalid --dir: ${d.error}`);
     config.handoffDir = d;
   }
-  const r = resolveHandoff(cwd, config, env.HOME || env.USERPROFILE || undefined);
+  const r = resolveHandoff(cwd, config, env.HOME || env.USERPROFILE || undefined, claudeHome(env));
 
   switch (cmd) {
     case 'resolve': {
@@ -137,8 +138,8 @@ export function run(cmd: string, args: Args, deps: Deps = {}): unknown {
       const files: { file: string; cwd: string }[] = [];
       if (args.file) {
         const f = SLUG.test(args.file) ? path.join(r.dir, `${args.file}.md`) : path.resolve(cwd, args.file);
-        const isShared = f === path.resolve(r.sharedFile);
-        if (!isShared && path.dirname(f) !== path.resolve(r.dir)) throw new Error(`stale only reads files inside ${r.dir}`);
+        const isShared = samePath(f, r.sharedFile);
+        if (!isShared && !isInsideDir(f, r.dir, { direct: true })) throw new Error(`stale only reads files inside ${r.dir}`);
         if (!fs.existsSync(f)) throw new Error(`no such handoff file: ${f}`);
         files.push({ file: f, cwd: isShared ? r.rootRepo : r.scopeRoot });
       } else {
@@ -179,7 +180,15 @@ export function run(cmd: string, args: Args, deps: Deps = {}): unknown {
     case 'finish': {
       if (!args.file) throw new Error('finish needs --file <handoff file>');
       const file = path.resolve(cwd, args.file);
-      if (path.dirname(file) !== path.resolve(r.dir) || !fs.existsSync(file)) throw new Error(`handoff file must exist inside ${r.dir}`);
+      if (!/\.md$/.test(file)) throw new Error('finish accepts only a .md handoff file');
+      if (!isInsideDir(file, r.dir, { direct: true }) || !fs.existsSync(file)) throw new Error(`handoff file must exist inside ${r.dir}`);
+      const resumeFile = file.replace(/\.md$/, '.resume.md');
+      const logFile = file.replace(/\.md$/, '.next.log');
+      const launcherPath = file.replace(/\.md$/, `.continue.${launcherExt(deps.platform ?? process.platform)}`);
+      for (const out of [resumeFile, logFile, launcherPath]) {
+        if (samePath(out, file)) throw new Error(`refusing: derived output ${out} equals the handoff file`);
+        if (isLink(out)) throw new Error(`refusing: derived output ${out} is a symlink`);
+      }
       const stFile = stateFile(env);
       const state = loadState(stFile);
       const fingerprint = (deps.fingerprint ?? gitFingerprint)(r.scopeRoot);
@@ -187,13 +196,13 @@ export function run(cmd: string, args: Args, deps: Deps = {}): unknown {
       saveState(stFile, state);
       const cliPath = path.resolve(env.CLAUDE_PLUGIN_ROOT || path.join(import.meta.dirname, '..'), 'dist', 'handoff.js');
       const resumePrompt = buildResumePrompt(file, r.sharedFile, cliPath);
-      const resumeFile = file.replace(/\.md$/, '.resume.md');
-      fs.writeFileSync(resumeFile, resumePrompt + '\n');
+      writeFileSafe(resumeFile, resumePrompt + '\n');
       const manual = `claude -p < "${resumeFile}"`;
       const platform = deps.platform ?? process.platform;
       const which = deps.which ?? defaultWhich(env, platform);
       // a launcher is always written, so the user can double-click it even when continue is off or blocked
-      const lau = writeLauncher(file, { platform, cwd: r.scopeRoot, resumeFile, chain: d.action === 'spawn' ? d.chain : null, nextDepth: d.nextDepth });
+      const launcherClaude = platform === 'win32' ? (deps.claudePath !== undefined ? deps.claudePath : resolveLauncherClaude(env, platform, r.scopeRoot)) : null;
+      const lau = writeLauncher(file, { platform, cwd: r.scopeRoot, resumeFile, chain: d.action === 'spawn' ? d.chain : null, nextDepth: d.nextDepth, claudePath: launcherClaude });
       const base = {
         decision: d.action,
         reason: d.reason,
@@ -218,7 +227,6 @@ export function run(cmd: string, args: Args, deps: Deps = {}): unknown {
       const claude = deps.claudePath !== undefined ? deps.claudePath : resolveClaude(env, platform);
       const exe = checkExecutable(claude, platform);
       if (!exe || !claude) return { ...base, reason: `no safe claude executable resolved; run manually: ${manual}` };
-      const logFile = file.replace(/\.md$/, '.next.log');
       const spec = buildSpawnSpec({ cwd: r.scopeRoot, promptText: fs.readFileSync(resumeFile, 'utf8'), chain: d.chain, nextDepth: d.nextDepth, command: claude, shell: exe.shell, env, logFile });
       const res = launch(spec, deps.spawnFn);
       return {

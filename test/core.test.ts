@@ -53,19 +53,21 @@ test('contextWindow table by model substring', () => {
 });
 
 // C8 config
-test('config precedence project > user > defaults', () => {
+test('config precedence: project overrides user only for project-safe keys', () => {
   const root = tmp();
   const env = isolatedEnv(root);
   assert.deepEqual(loadConfig(path.join(root, 'proj'), env).config, DEFAULTS);
   write(path.join(root, 'home', 'session-handoff.json'), JSON.stringify({ mode: 'auto', remindAt: 60, maxChain: 5 }));
-  write(path.join(root, 'proj', '.claude', 'session-handoff.json'), JSON.stringify({ remindAt: 50, handoffDir: 'docs/handoff', perSubmodule: true }));
+  write(path.join(root, 'proj', '.claude', 'session-handoff.json'), JSON.stringify({ remindAt: 50, handoffDir: 'docs/handoff', perSubmodule: true, archiveAfterDays: 7 }));
   const { config, warnings, sources } = loadConfig(path.join(root, 'proj'), env);
   assert.equal(config.mode, 'auto');
-  assert.equal(config.remindAt, 50);
+  assert.equal(config.remindAt, 60); // behaviour keys are user-config only
+  assert.equal(config.archiveAfterDays, 7);
   assert.equal(config.maxChain, 5);
   assert.equal(config.handoffDir, 'docs/handoff');
   assert.equal(config.perSubmodule, true);
-  assert.equal(warnings.length, 0);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /"remindAt" is only honoured in the user config/);
   assert.equal(sources.length, 2);
 });
 
@@ -83,7 +85,8 @@ test('broken config -> defaults + warnings, no crash', () => {
   r = loadConfig(path.join(root, 'proj'), env);
   assert.deepEqual(r.config, DEFAULTS);
   assert.equal(r.warnings.length, 8);
-  write(path.join(root, 'proj', '.claude', 'session-handoff.json'), JSON.stringify({ remindAt: 90, autoAt: 80 }));
+  write(path.join(root, 'proj', '.claude', 'session-handoff.json'), '{}');
+  write(path.join(root, 'home', 'session-handoff.json'), JSON.stringify({ remindAt: 90, autoAt: 80 }));
   r = loadConfig(path.join(root, 'proj'), env);
   assert.equal(r.config.remindAt, 70);
   assert.match(r.warnings.join(), /must be lower/);
@@ -182,7 +185,7 @@ test('hook output and state never contain conversation text', () => {
   const env = isolatedEnv(root);
   const t = transcript(root, [userLine(), assistant(190000)]);
   const before = fs.readFileSync(t, 'utf8');
-  write(path.join(root, 'proj', '.claude', 'session-handoff.json'), JSON.stringify({ mode: 'auto', autoAt: 80, contextWindow: 200000 }));
+  write(path.join(root, 'home', 'session-handoff.json'), JSON.stringify({ mode: 'auto', autoAt: 80, contextWindow: 200000 }));
   const input = JSON.stringify({ session_id: 's1', transcript_path: t, cwd: path.join(root, 'proj'), hook_event_name: 'Stop' });
   const r = runHook(input, { ...env, CLAUDE_PROJECT_DIR: path.join(root, 'proj') });
   assert.ok(r.stdout.length > 0);

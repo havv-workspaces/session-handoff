@@ -37,12 +37,12 @@ __export(handoff_exports, {
   run: () => run
 });
 module.exports = __toCommonJS(handoff_exports);
-var import_node_fs11 = __toESM(require("node:fs"), 1);
-var import_node_path10 = __toESM(require("node:path"), 1);
+var import_node_fs12 = __toESM(require("node:fs"), 1);
+var import_node_path11 = __toESM(require("node:path"), 1);
 
 // scripts/lib/chain.ts
-var import_node_fs2 = __toESM(require("node:fs"), 1);
-var import_node_path2 = __toESM(require("node:path"), 1);
+var import_node_fs3 = __toESM(require("node:fs"), 1);
+var import_node_path3 = __toESM(require("node:path"), 1);
 
 // scripts/lib/lazy.ts
 var childProcess = () => process.getBuiltinModule("node:child_process");
@@ -124,6 +124,77 @@ function gitnexusDetectChanges(o, spawnFn = (...a) => childProcess().spawnSync(.
   }
 }
 
+// scripts/lib/pathutil.ts
+var import_node_fs2 = __toESM(require("node:fs"), 1);
+var import_node_path2 = __toESM(require("node:path"), 1);
+function realish(p) {
+  const abs = import_node_path2.default.resolve(p);
+  const tail = [];
+  let cur = abs;
+  for (; ; ) {
+    try {
+      return import_node_path2.default.join(import_node_fs2.default.realpathSync.native(cur), ...tail.reverse());
+    } catch {
+      const up = import_node_path2.default.dirname(cur);
+      if (up === cur) return abs;
+      tail.push(import_node_path2.default.basename(cur));
+      cur = up;
+    }
+  }
+}
+var fold = (p) => process.platform === "win32" ? p.toLowerCase() : p;
+function samePath(a, b) {
+  return fold(realish(a)) === fold(realish(b));
+}
+function isInsideDir(file, dir, opts = {}) {
+  const rel = import_node_path2.default.relative(fold(realish(dir)), fold(realish(file)));
+  if (!rel || rel === ".." || rel.startsWith(".." + import_node_path2.default.sep) || import_node_path2.default.isAbsolute(rel)) return false;
+  return opts.direct ? !rel.includes(import_node_path2.default.sep) : true;
+}
+function isLink(file) {
+  try {
+    return import_node_fs2.default.lstatSync(file).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+function writeFileSafe(file, data, mode) {
+  if (isLink(file)) throw new Error(`refusing to write through a symlink: ${file}`);
+  const tmpFile = `${file}.${process.pid}.tmp`;
+  try {
+    import_node_fs2.default.writeFileSync(tmpFile, data, { flag: "wx", mode });
+    import_node_fs2.default.renameSync(tmpFile, file);
+  } catch (e) {
+    try {
+      import_node_fs2.default.unlinkSync(tmpFile);
+    } catch {
+    }
+    throw e;
+  }
+}
+function openAppendSafe(file) {
+  if (isLink(file)) throw new Error(`refusing to append through a symlink: ${file}`);
+  const c = import_node_fs2.default.constants;
+  return import_node_fs2.default.openSync(file, c.O_WRONLY | c.O_APPEND | c.O_CREAT | (c.O_NOFOLLOW ?? 0), 420);
+}
+var SENSITIVE_UNDER_CLAUDE = ["commands", "skills", "agents", "hooks", "plugins"];
+var SENSITIVE_UNDER_HOME = [".ssh", ".config", ".aws", ".gnupg"];
+function sensitiveDirReason(dir, home, claudeDirs) {
+  const real = realish(dir);
+  const within = (root) => {
+    const r = realish(root);
+    return fold(real) === fold(r) || isInsideDir(real, r);
+  };
+  const claudes = [.../* @__PURE__ */ new Set([import_node_path2.default.join(home, ".claude"), ...claudeDirs])];
+  for (const c of claudes) {
+    for (const s of SENSITIVE_UNDER_CLAUDE) if (within(import_node_path2.default.join(c, s))) return `inside ${import_node_path2.default.join("~", ".claude", s)}`;
+    const rel = import_node_path2.default.relative(fold(realish(c)), fold(real));
+    if (rel && !rel.startsWith("..") && !import_node_path2.default.isAbsolute(rel) && /^settings[^\\/]*\.json(?:[\\/]|$)/i.test(rel)) return "inside a Claude settings file";
+  }
+  for (const s of SENSITIVE_UNDER_HOME) if (within(import_node_path2.default.join(home, s))) return `inside ${import_node_path2.default.join("~", s)}`;
+  return null;
+}
+
 // scripts/lib/chain.ts
 var CHAIN_ENV = "SESSION_HANDOFF_CHAIN";
 function parseChainEnv(env = process.env) {
@@ -161,7 +232,7 @@ var SHELL_SAFE_PATH = /^[A-Za-z0-9 _.:\\/-]+$/;
 var CLAUDE_ARGS = ["-p"];
 var isSafePath = (p) => SHELL_SAFE_PATH.test(p);
 function checkExecutable(command, platform = process.platform) {
-  if (!command || !import_node_path2.default.isAbsolute(command)) return null;
+  if (!command || !import_node_path3.default.isAbsolute(command)) return null;
   if (/\.(cmd|bat)$/i.test(command)) {
     if (platform !== "win32" || !SHELL_SAFE_PATH.test(command)) return null;
     return { shell: true };
@@ -190,7 +261,7 @@ function buildSpawnSpec(o) {
 }
 function rotateLog(file, max = MAX_LOG_BYTES) {
   try {
-    if (import_node_fs2.default.statSync(file).size > max) import_node_fs2.default.renameSync(file, `${file}.1`);
+    if (import_node_fs3.default.statSync(file).size > max) import_node_fs3.default.renameSync(file, `${file}.1`);
   } catch {
   }
 }
@@ -200,8 +271,8 @@ function launch(spec, spawnFn = (c, a, o) => childProcess().spawn(c, a, o)) {
     const options = { ...spec.options };
     if (spec.logFile) {
       rotateLog(spec.logFile);
-      import_node_fs2.default.appendFileSync(spec.logFile, spec.logHeader ?? "");
-      fd = import_node_fs2.default.openSync(spec.logFile, "a");
+      fd = openAppendSafe(spec.logFile);
+      import_node_fs3.default.writeSync(fd, spec.logHeader ?? "");
       options.stdio = ["pipe", fd, fd];
     }
     const child = spawnFn(spec.command, spec.args, options);
@@ -213,17 +284,17 @@ function launch(spec, spawnFn = (c, a, o) => childProcess().spawn(c, a, o)) {
   } catch (e) {
     return { started: false, reason: e.message };
   } finally {
-    if (fd !== void 0) import_node_fs2.default.closeSync(fd);
+    if (fd !== void 0) import_node_fs3.default.closeSync(fd);
   }
 }
 function resolveClaude(env = process.env, platform = process.platform) {
   const p = whichExe("claude", env, platform);
-  return p ? import_node_path2.default.resolve(p) : null;
+  return p ? import_node_path3.default.resolve(p) : null;
 }
 
 // scripts/lib/continue.ts
-var import_node_fs3 = __toESM(require("node:fs"), 1);
-var import_node_path3 = __toESM(require("node:path"), 1);
+var import_node_fs4 = __toESM(require("node:fs"), 1);
+var import_node_path4 = __toESM(require("node:path"), 1);
 function launcherExt(platform) {
   return platform === "win32" ? "cmd" : platform === "darwin" ? "command" : "sh";
 }
@@ -233,19 +304,20 @@ function startPrompt(resumeFile) {
 function launcherContent(i) {
   if (!isSafePath(i.cwd) || !isSafePath(i.resumeFile)) return null;
   const prompt = startPrompt(i.resumeFile);
+  if (i.platform === "win32" && !(i.claudePath && import_node_path4.default.win32.isAbsolute(i.claudePath) && isSafePath(i.claudePath))) return null;
   const env = i.chain ? `${CHAIN_ENV}=${i.chain.chainId}:${i.nextDepth}` : null;
   if (i.platform === "win32") {
-    return ["@echo off", `cd /d "${i.cwd}"`, ...env ? [`set ${env}`] : [], `call claude "${prompt}"`, ""].join("\r\n");
+    return ["@echo off", "set NoDefaultCurrentDirectoryInExePath=1", `cd /d "${i.cwd}"`, ...env ? [`set ${env}`] : [], `call "${i.claudePath}" "${prompt}"`, ""].join("\r\n");
   }
   return ["#!/bin/sh", `cd '${i.cwd}' || exit 1`, ...env ? [`export ${env}`] : [], `exec claude '${prompt}'`, ""].join("\n");
 }
 function writeLauncher(handoffFile, i) {
   const text = launcherContent(i);
-  if (text === null) return { file: null, reason: "a path contains characters that are unsafe in a launcher script" };
+  if (text === null) return { file: null, reason: i.platform === "win32" && !i.claudePath ? "claude could not be resolved to a safe absolute path" : "a path contains characters that are unsafe in a launcher script" };
   const file = handoffFile.replace(/\.md$/, `.continue.${launcherExt(i.platform)}`);
   if (!isSafePath(file)) return { file: null, reason: "launcher path is unsafe" };
-  import_node_fs3.default.writeFileSync(file, text);
-  if (i.platform !== "win32") import_node_fs3.default.chmodSync(file, 493);
+  if (samePath(file, handoffFile)) return { file: null, reason: "launcher path equals the handoff file" };
+  writeFileSafe(file, text, i.platform === "win32" ? void 0 : 493);
   return { file };
 }
 var LINUX_TERMINALS = [
@@ -278,13 +350,29 @@ function openTerminal(o, spawnFn = (c, a, o2) => childProcess().spawn(c, a, o2))
 }
 var defaultWhich = (env, platform) => (name) => {
   const p = whichExe(name, env, platform);
-  return p ? import_node_path3.default.resolve(p) : null;
+  return p ? import_node_path4.default.resolve(p) : null;
 };
+function resolveLauncherClaude(env, platform, scopeRoot) {
+  if (platform !== "win32") return null;
+  const exts = [...(env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean), ""];
+  for (const dir of (env.PATH ?? env.Path ?? "").split(";").filter(Boolean)) {
+    if (!import_node_path4.default.win32.isAbsolute(dir) || dir.includes('"')) continue;
+    if (samePath(dir, scopeRoot) || isInsideDir(dir, scopeRoot)) continue;
+    for (const ext of exts) {
+      const f = import_node_path4.default.win32.join(dir, "claude" + ext);
+      try {
+        if (import_node_fs4.default.statSync(f).isFile() && isSafePath(f)) return f;
+      } catch {
+      }
+    }
+  }
+  return null;
+}
 
 // scripts/lib/config.ts
-var import_node_fs4 = __toESM(require("node:fs"), 1);
+var import_node_fs5 = __toESM(require("node:fs"), 1);
 var import_node_os = __toESM(require("node:os"), 1);
-var import_node_path4 = __toESM(require("node:path"), 1);
+var import_node_path5 = __toESM(require("node:path"), 1);
 var CONFIG_FILE = "session-handoff.json";
 var DEFAULTS = {
   mode: "remind",
@@ -302,11 +390,11 @@ var DEFAULTS = {
   language: "auto"
 };
 function claudeHome(env = process.env) {
-  return env.CLAUDE_CONFIG_DIR || import_node_path4.default.join(import_node_os.default.homedir(), ".claude");
+  return env.CLAUDE_CONFIG_DIR || import_node_path5.default.join(import_node_os.default.homedir(), ".claude");
 }
 function dirKind(dir) {
   if (dir === "~" || dir.startsWith("~/")) return "home";
-  if (import_node_path4.default.isAbsolute(dir) || /^[a-zA-Z]:(\/|$)/.test(dir) || dir.startsWith("/")) return "abs";
+  if (import_node_path5.default.isAbsolute(dir) || /^[a-zA-Z]:(\/|$)/.test(dir) || dir.startsWith("/")) return "abs";
   return "rel";
 }
 var SYSTEM_TOP = /* @__PURE__ */ new Set(["etc", "bin", "sbin", "usr", "lib", "lib64", "boot", "dev", "proc", "sys", "system", "library", "windows", "program files", "program files (x86)", "programdata"]);
@@ -324,14 +412,29 @@ function normalizeHandoffDir(v) {
   if (kind === "abs" && isSystemDir(d)) return { error: "must not be a system directory or a top-level directory" };
   return d || { error: "must be a non-empty string" };
 }
+var USER_ONLY_KEYS = ["mode", "remindAt", "autoAt", "contextWindow", "continue", "continueMode", "maxChain", "gitnexusIndex"];
+function sanitizeText(s, max = 200) {
+  const t = s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ");
+  return t.length > max ? `${t.slice(0, max)}...` : t;
+}
+var safeKey = (k) => k.replace(/[^\w.-]/g, "?").slice(0, 40);
 var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-function validateConfig(raw, source) {
+function validateConfig(rawIn, source, opts = {}) {
   const warnings = [];
   const value = {};
-  if (!isObj(raw)) return { value, warnings: [`${source}: must be a JSON object, ignored`] };
-  const bad = (k, why) => warnings.push(`${source}: "${k}" ${why}, using default`);
+  const src = sanitizeText(source, 160);
+  if (!isObj(rawIn)) return { value, warnings: [`${src}: must be a JSON object, ignored`] };
+  const bad = (k, why) => warnings.push(sanitizeText(`${src}: "${safeKey(k)}" ${why}, using default`));
+  const raw = { ...rawIn };
   const known = new Set(Object.keys(DEFAULTS));
-  for (const k of Object.keys(raw)) if (!known.has(k)) warnings.push(`${source}: unknown key "${k}" ignored`);
+  for (const k of Object.keys(raw)) if (!known.has(k)) warnings.push(sanitizeText(`${src}: unknown key "${safeKey(k)}" ignored`));
+  if (opts.project) {
+    for (const k of USER_ONLY_KEYS) {
+      if (!(k in raw)) continue;
+      warnings.push(sanitizeText(`${src}: "${k}" is only honoured in the user config (~/.claude/session-handoff.json), ignored in the project config`));
+      delete raw[k];
+    }
+  }
   const oneOf = (k, allowed) => {
     if (!(k in raw)) return;
     if (typeof raw[k] === "string" && allowed.includes(raw[k])) value[k] = raw[k];
@@ -378,31 +481,45 @@ function validateConfig(raw, source) {
   }
   if ("handoffDir" in raw) {
     const r = normalizeHandoffDir(raw.handoffDir);
-    if (typeof r === "string") value.handoffDir = r;
-    else bad("handoffDir", r.error);
+    if (typeof r !== "string") bad("handoffDir", r.error);
+    else if (opts.project) {
+      const full = opts.projectDir ? import_node_path5.default.join(opts.projectDir, ...r.split("/")) : null;
+      if (dirKind(r) !== "rel") bad("handoffDir", "must be a relative path inside the repo in the project config (absolute and ~ paths are user-config only)");
+      else if (opts.projectDir && full && (!isInsideDir(full, opts.projectDir) || isInsideDir(full, import_node_path5.default.join(opts.projectDir, ".git")) || /^\.git(\/|$)/i.test(r))) bad("handoffDir", "must stay inside the repo and outside .git");
+      else value.handoffDir = r;
+    } else if (dirKind(r) !== "rel" && opts.home) {
+      const abs = dirKind(r) === "home" ? import_node_path5.default.join(opts.home, ...r.slice(1).split("/").filter(Boolean)) : import_node_path5.default.resolve(r);
+      const why = sensitiveDirReason(abs, opts.home, opts.claudeDirs ?? []);
+      if (why) bad("handoffDir", `must not be a sensitive location (${why})`);
+      else value.handoffDir = r;
+    } else value.handoffDir = r;
   }
   return { value, warnings };
 }
-function readLayer(file) {
+function readLayer(file, opts) {
   let text;
   try {
-    text = import_node_fs4.default.readFileSync(file, "utf8");
+    text = import_node_fs5.default.readFileSync(file, "utf8");
   } catch {
     return null;
   }
   try {
-    return validateConfig(JSON.parse(text.replace(/^﻿/, "")), file);
+    return validateConfig(JSON.parse(text.replace(/^﻿/, "")), file, opts);
   } catch (e) {
-    return { value: {}, warnings: [`${file}: invalid JSON (${e.message}), ignored`] };
+    return { value: {}, warnings: [sanitizeText(`${file}: invalid JSON (${e.message}), ignored`)] };
   }
 }
 function loadConfig(projectDir, env = process.env) {
-  const files = [import_node_path4.default.join(claudeHome(env), CONFIG_FILE), import_node_path4.default.join(projectDir, ".claude", CONFIG_FILE)];
+  const home = env.HOME || env.USERPROFILE || import_node_os.default.homedir();
+  const layers = [
+    [import_node_path5.default.join(claudeHome(env), CONFIG_FILE), { home, claudeDirs: [claudeHome(env)] }],
+    [import_node_path5.default.join(projectDir, ".claude", CONFIG_FILE), { project: true, projectDir }]
+  ];
   let config = { ...DEFAULTS };
   const warnings = [];
   const sources = [];
-  for (const f of files) {
-    const layer = readLayer(f);
+  for (const [f, o] of layers) {
+    const layer = readLayer(f, o);
     if (!layer) continue;
     sources.push(f);
     warnings.push(...layer.warnings);
@@ -469,12 +586,12 @@ function fullySuperseded(p) {
 }
 
 // scripts/lib/hygiene.ts
-var import_node_fs6 = __toESM(require("node:fs"), 1);
-var import_node_path6 = __toESM(require("node:path"), 1);
+var import_node_fs7 = __toESM(require("node:fs"), 1);
+var import_node_path7 = __toESM(require("node:path"), 1);
 
 // scripts/lib/indexmd.ts
-var import_node_fs5 = __toESM(require("node:fs"), 1);
-var import_node_path5 = __toESM(require("node:path"), 1);
+var import_node_fs6 = __toESM(require("node:fs"), 1);
+var import_node_path6 = __toESM(require("node:path"), 1);
 var SLUG = /^[a-z0-9][a-z0-9._-]{0,79}$/;
 var STATUSES = ["in-progress", "done", "blocked", "superseded", "archived"];
 var HEADER = "# Handoff index\n\nGenerated by the handoff skill. One row per handoff; `_shared.md` (root) holds cross-cutting decisions. Archived handoffs live in `archive/` and are not read by default.\n\n| Updated | Title | Status | Tags | Area | Anchors | File |\n|---|---|---|---|---|---|---|\n";
@@ -515,15 +632,15 @@ function parseIndex(text) {
 var render = (r) => `| ${cell(r.updated, 30)} | ${cell(r.title, 120)} | ${cell(r.status, 30)} | ${cell(r.tags.join(","), 120)} | ${cell(r.area, 60)} | ${r.anchors} | [${r.slug}.md](${r.file}) |`;
 function readIndex(dir) {
   try {
-    return parseIndex(import_node_fs5.default.readFileSync(import_node_path5.default.join(dir, "INDEX.md"), "utf8"));
+    return parseIndex(import_node_fs6.default.readFileSync(import_node_path6.default.join(dir, "INDEX.md"), "utf8"));
   } catch {
     return [];
   }
 }
 function writeIndex(dir, rows) {
-  const file = import_node_path5.default.join(dir, "INDEX.md");
-  import_node_fs5.default.mkdirSync(dir, { recursive: true });
-  import_node_fs5.default.writeFileSync(file, HEADER + rows.map(render).join("\n") + (rows.length ? "\n" : ""));
+  const file = import_node_path6.default.join(dir, "INDEX.md");
+  import_node_fs6.default.mkdirSync(dir, { recursive: true });
+  writeFileSafe(file, HEADER + rows.map(render).join("\n") + (rows.length ? "\n" : ""));
   return file;
 }
 function updateIndex(dir, e) {
@@ -560,32 +677,32 @@ var SIDECAR = /\.(snapshot\.md|next\.log(\.1)?|resume\.md|continue\.(cmd|command
 var DAY = 24 * 3600 * 1e3;
 function listHandoffs(dir) {
   try {
-    return import_node_fs6.default.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.endsWith(".md") && e.name !== "INDEX.md" && e.name !== "_shared.md" && !SIDECAR.test(e.name)).map((e) => e.name.slice(0, -3)).filter((s) => SLUG.test(s));
+    return import_node_fs7.default.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.endsWith(".md") && e.name !== "INDEX.md" && e.name !== "_shared.md" && !SIDECAR.test(e.name)).map((e) => e.name.slice(0, -3)).filter((s) => SLUG.test(s));
   } catch {
     return [];
   }
 }
 var readText = (f) => {
   try {
-    return import_node_fs6.default.readFileSync(f, "utf8");
+    return import_node_fs7.default.readFileSync(f, "utf8");
   } catch {
     return "";
   }
 };
 function budget(dir, sharedFile, maxTokens) {
   const entries = listHandoffs(dir).map((slug) => {
-    const file = import_node_path6.default.join(dir, `${slug}.md`);
+    const file = import_node_path7.default.join(dir, `${slug}.md`);
     const text = readText(file);
     const tokens = estTokens(text.length);
     return { file, bytes: Buffer.byteLength(text), tokens, over: tokens > maxTokens };
   });
   let shared = null;
-  if (sharedFile && import_node_fs6.default.existsSync(sharedFile)) {
+  if (sharedFile && import_node_fs7.default.existsSync(sharedFile)) {
     const text = readText(sharedFile);
     const tokens = estTokens(text.length);
     shared = { file: sharedFile, bytes: Buffer.byteLength(text), tokens, over: tokens > maxTokens };
   }
-  const warnings = [...entries, ...shared ? [shared] : []].filter((e) => e.over).map((e) => `${import_node_path6.default.basename(e.file)} is about ${e.tokens} tokens (estimate), over maxHandoffTokens=${maxTokens}`);
+  const warnings = [...entries, ...shared ? [shared] : []].filter((e) => e.over).map((e) => `${import_node_path7.default.basename(e.file)} is about ${e.tokens} tokens (estimate), over maxHandoffTokens=${maxTokens}`);
   return {
     maxHandoffTokens: maxTokens,
     note: "tokens are estimated as characters / 3.2",
@@ -610,11 +727,11 @@ function related(dir, q) {
     if (tagHit.length) score += tagHit.length, reasons.push(`tags: ${tagHit.join(",")}`);
     if (area && r.area && (r.area === area || r.area.startsWith(`${area}/`) || area.startsWith(`${r.area}/`))) score += 2, reasons.push(`area: ${r.area}`);
     if (files.size) {
-      const anchors = activeAnchors(parseDecisions(readText(import_node_path6.default.join(dir, r.file))).decisions);
+      const anchors = activeAnchors(parseDecisions(readText(import_node_path7.default.join(dir, r.file))).decisions);
       const hit = anchors.filter((a) => files.has(a));
       if (hit.length) score += hit.length, reasons.push(`anchors: ${hit.slice(0, 5).join(",")}`);
     }
-    if (!filtered || score > 0) out.push({ slug: r.slug, file: import_node_path6.default.join(dir, r.file), title: r.title, status: r.status, score, reasons });
+    if (!filtered || score > 0) out.push({ slug: r.slug, file: import_node_path7.default.join(dir, r.file), title: r.title, status: r.status, score, reasons });
   }
   return out.sort((a, b) => b.score - a.score);
 }
@@ -683,16 +800,16 @@ function rowTime(r, file) {
     if (!Number.isNaN(t)) return t;
   }
   try {
-    return import_node_fs6.default.statSync(file).mtimeMs;
+    return import_node_fs7.default.statSync(file).mtimeMs;
   } catch {
     return Date.now();
   }
 }
 function uniqueDest(archiveDir, name, now) {
-  let dest = import_node_path6.default.join(archiveDir, name);
-  if (import_node_fs6.default.existsSync(dest)) dest = import_node_path6.default.join(archiveDir, `${new Date(now).toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z")}-${name}`);
+  let dest = import_node_path7.default.join(archiveDir, name);
+  if (import_node_fs7.default.existsSync(dest)) dest = import_node_path7.default.join(archiveDir, `${new Date(now).toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z")}-${name}`);
   let n = 1;
-  while (import_node_fs6.default.existsSync(dest)) dest = import_node_path6.default.join(archiveDir, `${n++}-${name}`);
+  while (import_node_fs7.default.existsSync(dest)) dest = import_node_path7.default.join(archiveDir, `${n++}-${name}`);
   return dest;
 }
 function prune(o) {
@@ -702,7 +819,7 @@ function prune(o) {
   const candidates = [];
   const archivedSlugs = /* @__PURE__ */ new Set();
   for (const slug of listHandoffs(o.dir)) {
-    const file = import_node_path6.default.join(o.dir, `${slug}.md`);
+    const file = import_node_path7.default.join(o.dir, `${slug}.md`);
     const row = byslug.get(slug);
     const age = (now - rowTime(row, file)) / DAY;
     const parsed = parseDecisions(readText(file));
@@ -718,30 +835,30 @@ function prune(o) {
     }
   }
   try {
-    for (const e of import_node_fs6.default.readdirSync(o.dir, { withFileTypes: true })) {
+    for (const e of import_node_fs7.default.readdirSync(o.dir, { withFileTypes: true })) {
       if (!e.isFile() || !SIDECAR.test(e.name)) continue;
-      const file = import_node_path6.default.join(o.dir, e.name);
+      const file = import_node_path7.default.join(o.dir, e.name);
       const parent = e.name.replace(SIDECAR, "");
       if (archivedSlugs.has(parent)) {
         candidates.push({ file, kind: "sidecar-of-archived", reason: `belongs to archived handoff ${parent}`, action: "archive" });
         continue;
       }
-      const age = (now - import_node_fs6.default.statSync(file).mtimeMs) / DAY;
+      const age = (now - import_node_fs7.default.statSync(file).mtimeMs) / DAY;
       if (age >= o.archiveAfterDays) candidates.push({ file, kind: "old-artifact", reason: `${Math.floor(age)} days old (archiveAfterDays=${o.archiveAfterDays})`, action: "archive" });
     }
   } catch {
   }
   const moved = [];
   if (o.confirm) {
-    const archiveDir = import_node_path6.default.join(o.dir, "archive");
+    const archiveDir = import_node_path7.default.join(o.dir, "archive");
     for (const c of candidates.filter((x) => x.action === "archive")) {
-      if (import_node_path6.default.dirname(c.file) !== import_node_path6.default.resolve(o.dir) && import_node_path6.default.dirname(c.file) !== o.dir) continue;
-      import_node_fs6.default.mkdirSync(archiveDir, { recursive: true });
-      const to = uniqueDest(archiveDir, import_node_path6.default.basename(c.file), now);
-      import_node_fs6.default.renameSync(c.file, to);
+      if (!samePath(import_node_path7.default.dirname(c.file), o.dir)) continue;
+      import_node_fs7.default.mkdirSync(archiveDir, { recursive: true });
+      const to = uniqueDest(archiveDir, import_node_path7.default.basename(c.file), now);
+      import_node_fs7.default.renameSync(c.file, to);
       moved.push({ from: c.file, to });
     }
-    const patches = moved.map((m) => ({ m, slug: import_node_path6.default.basename(m.from).replace(/\.md$/, "") })).filter((x) => archivedSlugs.has(x.slug) && import_node_path6.default.basename(x.m.from) === `${x.slug}.md`).map((x) => ({ slug: x.slug, status: "archived", file: `archive/${import_node_path6.default.basename(x.m.to)}` }));
+    const patches = moved.map((m) => ({ m, slug: import_node_path7.default.basename(m.from).replace(/\.md$/, "") })).filter((x) => archivedSlugs.has(x.slug) && import_node_path7.default.basename(x.m.from) === `${x.slug}.md`).map((x) => ({ slug: x.slug, status: "archived", file: `archive/${import_node_path7.default.basename(x.m.to)}` }));
     if (patches.length) patchIndex(o.dir, patches);
   }
   return {
@@ -753,21 +870,21 @@ function prune(o) {
 }
 
 // scripts/lib/paths.ts
-var import_node_fs7 = __toESM(require("node:fs"), 1);
+var import_node_fs8 = __toESM(require("node:fs"), 1);
 var import_node_os2 = __toESM(require("node:os"), 1);
-var import_node_path7 = __toESM(require("node:path"), 1);
+var import_node_path8 = __toESM(require("node:path"), 1);
 function findGitRoot(start) {
-  let d = import_node_path7.default.resolve(start);
+  let d = import_node_path8.default.resolve(start);
   for (; ; ) {
-    if (import_node_fs7.default.existsSync(import_node_path7.default.join(d, ".git"))) return d;
-    const up = import_node_path7.default.dirname(d);
+    if (import_node_fs8.default.existsSync(import_node_path8.default.join(d, ".git"))) return d;
+    const up = import_node_path8.default.dirname(d);
     if (up === d) return null;
     d = up;
   }
 }
 function submodulePaths(repo) {
   try {
-    const text = import_node_fs7.default.readFileSync(import_node_path7.default.join(repo, ".gitmodules"), "utf8");
+    const text = import_node_fs8.default.readFileSync(import_node_path8.default.join(repo, ".gitmodules"), "utf8");
     return [...text.matchAll(/^\s*path\s*=\s*(.+?)\s*$/gm)].map((m) => m[1].replace(/\\/g, "/").replace(/\/+$/, ""));
   } catch {
     return [];
@@ -777,20 +894,20 @@ function safeSlug(s) {
   const out = s.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[.-]+/, "").replace(/-+$/, "");
   return out || "project";
 }
-function resolveHandoff(cwd, config, home = import_node_os2.default.homedir()) {
-  const scopeRoot = findGitRoot(cwd) ?? import_node_path7.default.resolve(cwd);
+function resolveHandoff(cwd, config, home = import_node_os2.default.homedir(), claudeDir = claudeHome()) {
+  const scopeRoot = findGitRoot(cwd) ?? import_node_path8.default.resolve(cwd);
   let rootRepo = scopeRoot;
   let submodulePath;
   for (; ; ) {
-    const parent = findGitRoot(import_node_path7.default.dirname(rootRepo));
+    const parent = findGitRoot(import_node_path8.default.dirname(rootRepo));
     if (!parent) break;
-    const rel = import_node_path7.default.relative(parent, rootRepo).split(import_node_path7.default.sep).join("/");
+    const rel = import_node_path8.default.relative(parent, rootRepo).split(import_node_path8.default.sep).join("/");
     if (!submodulePaths(parent).includes(rel)) break;
     submodulePath = submodulePath ? `${rel}/${submodulePath}` : rel;
     rootRepo = parent;
   }
   const kind = dirKind(config.handoffDir);
-  const rootSlug = safeSlug(import_node_path7.default.basename(rootRepo));
+  const rootSlug = safeSlug(import_node_path8.default.basename(rootRepo));
   const projectSlug = submodulePath ? safeSlug(submodulePath) : rootSlug;
   let dir;
   let sharedFile;
@@ -798,13 +915,17 @@ function resolveHandoff(cwd, config, home = import_node_os2.default.homedir()) {
   if (kind === "rel") {
     baseRoot = config.perSubmodule ? scopeRoot : rootRepo;
     const sub = config.handoffDir.split("/");
-    dir = import_node_path7.default.join(baseRoot, ...sub);
-    sharedFile = import_node_path7.default.join(rootRepo, ...sub, "_shared.md");
+    dir = import_node_path8.default.join(baseRoot, ...sub);
+    sharedFile = import_node_path8.default.join(rootRepo, ...sub, "_shared.md");
   } else {
-    const g = kind === "home" ? import_node_path7.default.join(home, ...config.handoffDir.slice(1).split("/").filter(Boolean)) : import_node_path7.default.resolve(config.handoffDir);
+    const g = kind === "home" ? import_node_path8.default.join(home, ...config.handoffDir.slice(1).split("/").filter(Boolean)) : import_node_path8.default.resolve(config.handoffDir);
     baseRoot = scopeRoot;
-    dir = import_node_path7.default.join(g, projectSlug);
-    sharedFile = import_node_path7.default.join(g, rootSlug, "_shared.md");
+    dir = import_node_path8.default.join(g, projectSlug);
+    sharedFile = import_node_path8.default.join(g, rootSlug, "_shared.md");
+    for (const p of [dir, import_node_path8.default.dirname(sharedFile)]) {
+      const why = sensitiveDirReason(p, home, [claudeDir]);
+      if (why) throw new Error(`handoff directory ${p} is a sensitive location (${why}); choose another handoffDir`);
+    }
   }
   return {
     scopeRoot,
@@ -816,7 +937,7 @@ function resolveHandoff(cwd, config, home = import_node_os2.default.homedir()) {
     projectSlug,
     dir,
     sharedFile,
-    indexFile: import_node_path7.default.join(dir, "INDEX.md")
+    indexFile: import_node_path8.default.join(dir, "INDEX.md")
   };
 }
 function gitignoreSuggestion(r, config) {
@@ -824,7 +945,7 @@ function gitignoreSuggestion(r, config) {
   if (r.global || !rel.startsWith(".claude/")) return null;
   let lines = [];
   try {
-    lines = import_node_fs7.default.readFileSync(import_node_path7.default.join(r.baseRoot, ".gitignore"), "utf8").split(/\r?\n/);
+    lines = import_node_fs8.default.readFileSync(import_node_path8.default.join(r.baseRoot, ".gitignore"), "utf8").split(/\r?\n/);
   } catch {
   }
   const norm = (s) => s.trim().replace(/^\//, "").replace(/\/\*{0,2}$/, "");
@@ -833,11 +954,11 @@ function gitignoreSuggestion(r, config) {
 }
 
 // scripts/lib/snapshot.ts
-var import_node_fs9 = __toESM(require("node:fs"), 1);
-var import_node_path8 = __toESM(require("node:path"), 1);
+var import_node_fs10 = __toESM(require("node:fs"), 1);
+var import_node_path9 = __toESM(require("node:path"), 1);
 
 // scripts/lib/usage.ts
-var import_node_fs8 = __toESM(require("node:fs"), 1);
+var import_node_fs9 = __toESM(require("node:fs"), 1);
 var INITIAL = 256 * 1024;
 var MAX = 16 * 1024 * 1024;
 var num = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0;
@@ -858,17 +979,17 @@ function readLatestUsage(file, opts = {}) {
   let want = opts.initial ?? INITIAL;
   let fd;
   try {
-    fd = import_node_fs8.default.openSync(file, "r");
+    fd = import_node_fs9.default.openSync(file, "r");
   } catch {
     return null;
   }
   try {
-    const size = import_node_fs8.default.fstatSync(fd).size;
+    const size = import_node_fs9.default.fstatSync(fd).size;
     for (; ; ) {
       const len = Math.min(want, size);
       const start = size - len;
       const buf = Buffer.alloc(len);
-      import_node_fs8.default.readSync(fd, buf, 0, len, start);
+      import_node_fs9.default.readSync(fd, buf, 0, len, start);
       let lines = buf.toString("utf8").split("\n");
       if (start > 0) lines = lines.slice(1);
       for (let i = lines.length - 1; i >= 0; i--) {
@@ -889,7 +1010,7 @@ function readLatestUsage(file, opts = {}) {
   } catch {
     return null;
   } finally {
-    import_node_fs8.default.closeSync(fd);
+    import_node_fs9.default.closeSync(fd);
   }
 }
 
@@ -898,7 +1019,7 @@ var RECENT_MS = 30 * 60 * 1e3;
 var SNAP_SUFFIX = ".snapshot.md";
 function snapshotFiles(dir) {
   try {
-    return import_node_fs9.default.readdirSync(dir).filter((f) => f.endsWith(SNAP_SUFFIX)).map((f) => ({ f: import_node_path8.default.join(dir, f), t: import_node_fs9.default.statSync(import_node_path8.default.join(dir, f)).mtimeMs })).sort((a, b) => b.t - a.t || (a.f < b.f ? 1 : -1)).map((x) => x.f);
+    return import_node_fs10.default.readdirSync(dir).filter((f) => f.endsWith(SNAP_SUFFIX)).map((f) => ({ f: import_node_path9.default.join(dir, f), t: import_node_fs10.default.statSync(import_node_path9.default.join(dir, f)).mtimeMs })).sort((a, b) => b.t - a.t || (a.f < b.f ? 1 : -1)).map((x) => x.f);
   } catch {
     return [];
   }
@@ -906,20 +1027,20 @@ function snapshotFiles(dir) {
 var latestSnapshot = (dir) => snapshotFiles(dir)[0] ?? null;
 
 // scripts/lib/state.ts
-var import_node_fs10 = __toESM(require("node:fs"), 1);
-var import_node_path9 = __toESM(require("node:path"), 1);
+var import_node_fs11 = __toESM(require("node:fs"), 1);
+var import_node_path10 = __toESM(require("node:path"), 1);
 var MAX_AGE_MS = 14 * 24 * 3600 * 1e3;
 var MAX_SESSIONS = 200;
 var SAFE_ID = /^[A-Za-z0-9_-]{1,100}$/;
 function stateFile(env = process.env) {
-  const dir = env.SESSION_HANDOFF_STATE_DIR || import_node_path9.default.join(claudeHome(env), "session-handoff");
-  return import_node_path9.default.join(dir, "state.json");
+  const dir = env.SESSION_HANDOFF_STATE_DIR || import_node_path10.default.join(claudeHome(env), "session-handoff");
+  return import_node_path10.default.join(dir, "state.json");
 }
 var empty = () => ({ sessions: /* @__PURE__ */ Object.create(null), chains: /* @__PURE__ */ Object.create(null) });
 function loadState(file) {
   const st = empty();
   try {
-    const raw = JSON.parse(import_node_fs10.default.readFileSync(file, "utf8"));
+    const raw = JSON.parse(import_node_fs11.default.readFileSync(file, "utf8"));
     for (const [k, v] of Object.entries(raw.sessions ?? {})) if (SAFE_ID.test(k)) st.sessions[k] = v;
     for (const [k, v] of Object.entries(raw.chains ?? {})) if (SAFE_ID.test(k)) st.chains[k] = v;
   } catch {
@@ -937,10 +1058,10 @@ function pruneState(st, now = Date.now()) {
 }
 function saveState(file, st) {
   pruneState(st);
-  import_node_fs10.default.mkdirSync(import_node_path9.default.dirname(file), { recursive: true });
+  import_node_fs11.default.mkdirSync(import_node_path10.default.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
-  import_node_fs10.default.writeFileSync(tmp, JSON.stringify(st));
-  import_node_fs10.default.renameSync(tmp, file);
+  import_node_fs11.default.writeFileSync(tmp, JSON.stringify(st));
+  import_node_fs11.default.renameSync(tmp, file);
 }
 
 // scripts/handoff.ts
@@ -956,16 +1077,16 @@ function parseArgs(argv) {
 }
 function latestLog(dir) {
   try {
-    const logs = import_node_fs11.default.readdirSync(dir).filter((f) => f.endsWith(".next.log")).map((f) => ({ f: import_node_path10.default.join(dir, f), t: import_node_fs11.default.statSync(import_node_path10.default.join(dir, f)).mtimeMs })).sort((a, b) => b.t - a.t);
+    const logs = import_node_fs12.default.readdirSync(dir).filter((f) => f.endsWith(".next.log")).map((f) => ({ f: import_node_path11.default.join(dir, f), t: import_node_fs12.default.statSync(import_node_path11.default.join(dir, f)).mtimeMs })).sort((a, b) => b.t - a.t);
     return logs[0]?.f ?? null;
   } catch {
     return null;
   }
 }
 function newestTranscript(cwd, env) {
-  const dir = import_node_path10.default.join(claudeHome(env), "projects", import_node_path10.default.resolve(cwd).replace(/[^a-zA-Z0-9]/g, "-"));
+  const dir = import_node_path11.default.join(claudeHome(env), "projects", import_node_path11.default.resolve(cwd).replace(/[^a-zA-Z0-9]/g, "-"));
   try {
-    const files = import_node_fs11.default.readdirSync(dir).filter((f) => f.endsWith(".jsonl")).map((f) => ({ f: import_node_path10.default.join(dir, f), t: import_node_fs11.default.statSync(import_node_path10.default.join(dir, f)).mtimeMs })).sort((a, b) => b.t - a.t);
+    const files = import_node_fs12.default.readdirSync(dir).filter((f) => f.endsWith(".jsonl")).map((f) => ({ f: import_node_path11.default.join(dir, f), t: import_node_fs12.default.statSync(import_node_path11.default.join(dir, f)).mtimeMs })).sort((a, b) => b.t - a.t);
     return files[0]?.f ?? null;
   } catch {
     return null;
@@ -981,17 +1102,17 @@ function run(cmd, args, deps = {}) {
     if (typeof d !== "string") throw new Error(`invalid --dir: ${d.error}`);
     config.handoffDir = d;
   }
-  const r = resolveHandoff(cwd, config, env.HOME || env.USERPROFILE || void 0);
+  const r = resolveHandoff(cwd, config, env.HOME || env.USERPROFILE || void 0, claudeHome(env));
   switch (cmd) {
     case "resolve": {
       if (args.slug && !SLUG.test(args.slug)) throw new Error(`invalid slug "${args.slug}"`);
-      import_node_fs11.default.mkdirSync(r.dir, { recursive: true });
-      import_node_fs11.default.mkdirSync(import_node_path10.default.dirname(r.sharedFile), { recursive: true });
+      import_node_fs12.default.mkdirSync(r.dir, { recursive: true });
+      import_node_fs12.default.mkdirSync(import_node_path11.default.dirname(r.sharedFile), { recursive: true });
       return {
         dir: r.dir,
-        file: args.slug ? import_node_path10.default.join(r.dir, `${args.slug}.md`) : null,
+        file: args.slug ? import_node_path11.default.join(r.dir, `${args.slug}.md`) : null,
         sharedFile: r.sharedFile,
-        sharedExists: import_node_fs11.default.existsSync(r.sharedFile),
+        sharedExists: import_node_fs12.default.existsSync(r.sharedFile),
         indexFile: r.indexFile,
         scopeRoot: r.scopeRoot,
         rootRepo: r.rootRepo,
@@ -1010,8 +1131,8 @@ function run(cmd, args, deps = {}) {
       if (!SLUG.test(args.slug)) throw new Error(`invalid slug "${args.slug}"`);
       const status = args.status ?? "in-progress";
       if (!STATUSES.includes(status)) throw new Error(`invalid --status "${status}" (${STATUSES.join("|")})`);
-      const hf = import_node_path10.default.join(r.dir, `${args.slug}.md`);
-      const anchors = import_node_fs11.default.existsSync(hf) ? activeAnchors(parseDecisions(import_node_fs11.default.readFileSync(hf, "utf8")).decisions).length : void 0;
+      const hf = import_node_path11.default.join(r.dir, `${args.slug}.md`);
+      const anchors = import_node_fs12.default.existsSync(hf) ? activeAnchors(parseDecisions(import_node_fs12.default.readFileSync(hf, "utf8")).decisions).length : void 0;
       const file = updateIndex(r.dir, {
         slug: args.slug,
         title: args.title,
@@ -1033,19 +1154,19 @@ function run(cmd, args, deps = {}) {
     case "stale": {
       const files = [];
       if (args.file) {
-        const f = SLUG.test(args.file) ? import_node_path10.default.join(r.dir, `${args.file}.md`) : import_node_path10.default.resolve(cwd, args.file);
-        const isShared = f === import_node_path10.default.resolve(r.sharedFile);
-        if (!isShared && import_node_path10.default.dirname(f) !== import_node_path10.default.resolve(r.dir)) throw new Error(`stale only reads files inside ${r.dir}`);
-        if (!import_node_fs11.default.existsSync(f)) throw new Error(`no such handoff file: ${f}`);
+        const f = SLUG.test(args.file) ? import_node_path11.default.join(r.dir, `${args.file}.md`) : import_node_path11.default.resolve(cwd, args.file);
+        const isShared = samePath(f, r.sharedFile);
+        if (!isShared && !isInsideDir(f, r.dir, { direct: true })) throw new Error(`stale only reads files inside ${r.dir}`);
+        if (!import_node_fs12.default.existsSync(f)) throw new Error(`no such handoff file: ${f}`);
         files.push({ file: f, cwd: isShared ? r.rootRepo : r.scopeRoot });
       } else {
         const rows = new Map(readIndex(r.dir).map((x) => [x.slug, x.status]));
         for (const slug of listHandoffs(r.dir)) {
           const st = rows.get(slug);
           if (st === "done" || st === "superseded" || st === "archived") continue;
-          files.push({ file: import_node_path10.default.join(r.dir, `${slug}.md`), cwd: r.scopeRoot });
+          files.push({ file: import_node_path11.default.join(r.dir, `${slug}.md`), cwd: r.scopeRoot });
         }
-        if (import_node_fs11.default.existsSync(r.sharedFile)) files.push({ file: r.sharedFile, cwd: r.rootRepo });
+        if (import_node_fs12.default.existsSync(r.sharedFile)) files.push({ file: r.sharedFile, cwd: r.rootRepo });
       }
       return staleCheck({
         files,
@@ -1075,21 +1196,29 @@ function run(cmd, args, deps = {}) {
     }
     case "finish": {
       if (!args.file) throw new Error("finish needs --file <handoff file>");
-      const file = import_node_path10.default.resolve(cwd, args.file);
-      if (import_node_path10.default.dirname(file) !== import_node_path10.default.resolve(r.dir) || !import_node_fs11.default.existsSync(file)) throw new Error(`handoff file must exist inside ${r.dir}`);
+      const file = import_node_path11.default.resolve(cwd, args.file);
+      if (!/\.md$/.test(file)) throw new Error("finish accepts only a .md handoff file");
+      if (!isInsideDir(file, r.dir, { direct: true }) || !import_node_fs12.default.existsSync(file)) throw new Error(`handoff file must exist inside ${r.dir}`);
+      const resumeFile = file.replace(/\.md$/, ".resume.md");
+      const logFile = file.replace(/\.md$/, ".next.log");
+      const launcherPath = file.replace(/\.md$/, `.continue.${launcherExt(deps.platform ?? process.platform)}`);
+      for (const out of [resumeFile, logFile, launcherPath]) {
+        if (samePath(out, file)) throw new Error(`refusing: derived output ${out} equals the handoff file`);
+        if (isLink(out)) throw new Error(`refusing: derived output ${out} is a symlink`);
+      }
       const stFile = stateFile(env);
       const state = loadState(stFile);
       const fingerprint = (deps.fingerprint ?? gitFingerprint)(r.scopeRoot);
       const d = decideContinue({ continue: config.continue, maxChain: config.maxChain, chain: currentChain(env), state, fingerprint });
       saveState(stFile, state);
-      const cliPath = import_node_path10.default.resolve(env.CLAUDE_PLUGIN_ROOT || import_node_path10.default.join(__dirname, ".."), "dist", "handoff.js");
+      const cliPath = import_node_path11.default.resolve(env.CLAUDE_PLUGIN_ROOT || import_node_path11.default.join(__dirname, ".."), "dist", "handoff.js");
       const resumePrompt = buildResumePrompt(file, r.sharedFile, cliPath);
-      const resumeFile = file.replace(/\.md$/, ".resume.md");
-      import_node_fs11.default.writeFileSync(resumeFile, resumePrompt + "\n");
+      writeFileSafe(resumeFile, resumePrompt + "\n");
       const manual = `claude -p < "${resumeFile}"`;
       const platform = deps.platform ?? process.platform;
       const which = deps.which ?? defaultWhich(env, platform);
-      const lau = writeLauncher(file, { platform, cwd: r.scopeRoot, resumeFile, chain: d.action === "spawn" ? d.chain : null, nextDepth: d.nextDepth });
+      const launcherClaude = platform === "win32" ? deps.claudePath !== void 0 ? deps.claudePath : resolveLauncherClaude(env, platform, r.scopeRoot) : null;
+      const lau = writeLauncher(file, { platform, cwd: r.scopeRoot, resumeFile, chain: d.action === "spawn" ? d.chain : null, nextDepth: d.nextDepth, claudePath: launcherClaude });
       const base = {
         decision: d.action,
         reason: d.reason,
@@ -1114,8 +1243,7 @@ function run(cmd, args, deps = {}) {
       const claude = deps.claudePath !== void 0 ? deps.claudePath : resolveClaude(env, platform);
       const exe = checkExecutable(claude, platform);
       if (!exe || !claude) return { ...base, reason: `no safe claude executable resolved; run manually: ${manual}` };
-      const logFile = file.replace(/\.md$/, ".next.log");
-      const spec = buildSpawnSpec({ cwd: r.scopeRoot, promptText: import_node_fs11.default.readFileSync(resumeFile, "utf8"), chain: d.chain, nextDepth: d.nextDepth, command: claude, shell: exe.shell, env, logFile });
+      const spec = buildSpawnSpec({ cwd: r.scopeRoot, promptText: import_node_fs12.default.readFileSync(resumeFile, "utf8"), chain: d.chain, nextDepth: d.nextDepth, command: claude, shell: exe.shell, env, logFile });
       const res = launch(spec, deps.spawnFn);
       return {
         ...base,
@@ -1128,7 +1256,7 @@ function run(cmd, args, deps = {}) {
       throw new Error(`unknown command "${cmd}" (resolve|index|related|budget|prune|stale|status|gitnexus|finish)`);
   }
 }
-if (process.argv[1] && import_node_path10.default.resolve(process.argv[1]) === import_node_path10.default.resolve(__filename)) {
+if (process.argv[1] && import_node_path11.default.resolve(process.argv[1]) === import_node_path11.default.resolve(__filename)) {
   try {
     process.stdout.write(JSON.stringify(run(process.argv[2] ?? "", parseArgs(process.argv.slice(3))), null, 2) + "\n");
   } catch (e) {

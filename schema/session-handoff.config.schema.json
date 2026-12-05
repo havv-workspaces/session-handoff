@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://example.invalid/schema/session-handoff.config.schema.json",
   "title": "session-handoff configuration",
-  "description": "Contents of ~/.claude/session-handoff.json or <repo>/.claude/session-handoff.json. Precedence: defaults < user file < project file. Unknown keys are allowed and ignored by the reader. Invalid values are ignored (default used) and reported as a warning. Extra rules not expressible here: remindAt must be lower than autoAt (otherwise both reset to defaults); an absolute handoffDir must not be a system or top-level directory.",
+  "description": "Contents of ~/.claude/session-handoff.json or <repo>/.claude/session-handoff.json. Precedence: defaults < user file < project file, but the project file is untrusted: mode, remindAt, autoAt, contextWindow, continue, continueMode, maxChain and gitnexusIndex are honoured ONLY in the user file (ignored with a warning in the project file); handoffDir in the project file must be a relative path inside the repo (no .., absolute, ~ or .git); handoffDir in the user file must not be a sensitive location (~/.claude/{commands,skills,agents,hooks,plugins}, settings*.json, ~/.ssh, ~/.config, ~/.aws, ~/.gnupg). Unknown keys are allowed and ignored by the reader. Invalid values are ignored (default used) and reported as a warning. Extra rules not expressible here: remindAt must be lower than autoAt (otherwise both reset to defaults); an absolute handoffDir must not be a system or top-level directory.",
   "type": "object",
   "additionalProperties": true,
   "properties": {

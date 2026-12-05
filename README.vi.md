@@ -71,7 +71,7 @@ Cài từ thư mục cục bộ (`claude plugin marketplace add <đường-dẫn
 
 ## Cấu hình
 
-Thứ tự ưu tiên: `<project>/.claude/session-handoff.json` > `~/.claude/session-handoff.json` > mặc định. Giá trị sai bị bỏ qua (dùng mặc định) và cảnh báo hiện trong output của hook; hook không bao giờ crash. Khoá lạ được bỏ qua.
+Thứ tự ưu tiên: `<project>/.claude/session-handoff.json` > `~/.claude/session-handoff.json` > mặc định, nhưng file project không đáng tin: các khoá hành vi (`mode`, `remindAt`, `autoAt`, `contextWindow`, `continue`, `continueMode`, `maxChain`, `gitnexusIndex`) chỉ có hiệu lực ở file người dùng, và `handoffDir` của project phải là đường dẫn tương đối trong repo (xem docs/config.md). Giá trị sai bị bỏ qua (dùng mặc định) và cảnh báo hiện trong output của hook; hook không bao giờ crash. Khoá lạ được bỏ qua.
 
 | Khoá | Mặc định | Ý nghĩa |
 |---|---|---|

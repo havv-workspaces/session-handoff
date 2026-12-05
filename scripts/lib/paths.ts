@@ -2,7 +2,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { dirKind } from './config.ts';
+import { claudeHome, dirKind } from './config.ts';
+import { sensitiveDirReason } from './pathutil.ts';
 import type { Config } from './config.ts';
 
 export interface Resolved {
@@ -43,7 +44,7 @@ export function safeSlug(s: string): string {
   return out || 'project';
 }
 
-export function resolveHandoff(cwd: string, config: Pick<Config, 'handoffDir' | 'perSubmodule'>, home: string = os.homedir()): Resolved {
+export function resolveHandoff(cwd: string, config: Pick<Config, 'handoffDir' | 'perSubmodule'>, home: string = os.homedir(), claudeDir: string = claudeHome()): Resolved {
   const scopeRoot = findGitRoot(cwd) ?? path.resolve(cwd);
   let rootRepo = scopeRoot;
   let submodulePath: string | undefined;
@@ -72,6 +73,11 @@ export function resolveHandoff(cwd: string, config: Pick<Config, 'handoffDir' | 
     baseRoot = scopeRoot;
     dir = path.join(g, projectSlug);
     sharedFile = path.join(g, rootSlug, '_shared.md');
+    // last line of defence (also covers --dir and a project slug that lands on a sensitive folder name)
+    for (const p of [dir, path.dirname(sharedFile)]) {
+      const why = sensitiveDirReason(p, home, [claudeDir]);
+      if (why) throw new Error(`handoff directory ${p} is a sensitive location (${why}); choose another handoffDir`);
+    }
   }
   return {
     scopeRoot,

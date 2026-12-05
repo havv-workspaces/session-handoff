@@ -68,7 +68,7 @@ Update: `claude plugin update session-handoff@session-handoff-marketplace`. Or i
 
 ## Configuration
 
-Precedence: `<project>/.claude/session-handoff.json` > `~/.claude/session-handoff.json` > defaults. Invalid values are ignored (the default is used) and a warning appears in the hook output; the hook never crashes. Unknown keys are ignored.
+Precedence: `<project>/.claude/session-handoff.json` > `~/.claude/session-handoff.json` > defaults, except that the project file is untrusted: the behaviour keys (`mode`, `remindAt`, `autoAt`, `contextWindow`, `continue`, `continueMode`, `maxChain`, `gitnexusIndex`) are only honoured in the user file, and a project `handoffDir` must be a relative path inside the repo (see docs/config.md). Invalid values are ignored (the default is used) and a warning appears in the hook output; the hook never crashes. Unknown keys are ignored.
 
 | Key | Default | Meaning |
 |---|---|---|

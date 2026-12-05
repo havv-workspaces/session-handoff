@@ -6,6 +6,7 @@ import { fullySuperseded, parseDecisions, activeAnchors } from './decisions.ts';
 import { cleanArea, cleanTags, patchIndex, readIndex, SLUG } from './indexmd.ts';
 import type { IndexRow } from './indexmd.ts';
 import { childProcess } from './lazy.ts';
+import { samePath } from './pathutil.ts';
 
 /** Rough token estimate: characters / 3.2. An estimate, not a tokenizer. */
 export const estTokens = (chars: number): number => Math.ceil(chars / 3.2);
@@ -255,7 +256,7 @@ export function prune(o: { dir: string; archiveAfterDays: number; maxHandoffToke
     const archiveDir = path.join(o.dir, 'archive');
     for (const c of candidates.filter((x) => x.action === 'archive')) {
       // sources come from readdir of the handoff dir, so they are direct children; re-check anyway
-      if (path.dirname(c.file) !== path.resolve(o.dir) && path.dirname(c.file) !== o.dir) continue;
+      if (!samePath(path.dirname(c.file), o.dir)) continue;
       fs.mkdirSync(archiveDir, { recursive: true });
       const to = uniqueDest(archiveDir, path.basename(c.file), now);
       fs.renameSync(c.file, to);
