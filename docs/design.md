@@ -7,7 +7,7 @@ Khi % ngữ cảnh của một phiên Claude Code chạm ngưỡng người dùn
 ## Kiến trúc
 
 ```
-hooks/hooks.json        Stop, UserPromptSubmit, PostToolUse, PreCompact, SessionEnd -> node dist/hook.js (bản đóng gói của scripts/hook.ts)
+hooks/hooks.json        Stop, UserPromptSubmit, PostToolUse, PreCompact, SessionEnd -> `node dist/hook.js` ở dạng exec (`command` + `args`, không qua shell; bản đóng gói của scripts/hook.ts)
 scripts/hook.ts         đọc stdin JSON, tính %, quyết định, in JSON ra stdout
 scripts/handoff.ts      CLI cho skill: resolve | index | status | gitnexus | finish
 scripts/lib/            config, usage (đọc đuôi transcript), state, paths, gitnexus, indexmd, chain/spawn

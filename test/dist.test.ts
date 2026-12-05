@@ -29,7 +29,7 @@ test('dist bundles depend only on Node builtins and hooks.json points at dist', 
     assert.equal(text.includes('import.meta'), false);
   }
   const h = JSON.parse(fs.readFileSync(path.join(ROOT, 'hooks', 'hooks.json'), 'utf8')).hooks;
-  for (const ev of Object.keys(h)) assert.match(h[ev][0].hooks[0].command, /dist\/hook\.js/);
+  for (const ev of Object.keys(h)) assert.match(h[ev][0].hooks[0].args.join(' '), /dist\/hook\.js/);
 });
 
 function fixture() {

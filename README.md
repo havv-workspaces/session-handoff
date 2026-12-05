@@ -8,7 +8,7 @@ A [Claude Code](https://claude.com/claude-code) plugin that watches how full the
 
 ## How it works
 
-All hooks run the same local Node script (`dist/hook.js`, prebuilt from `scripts/hook.ts`). It never calls a model and needs no network. It reads only numeric fields from the transcript tail (`message.usage`, `model`, `timestamp`, `isSidechain`) and computes `% = (input + cache_read + cache_creation) / contextWindow` for the latest main assistant call. It does not read, write or log conversation content.
+All hooks run the same local Node script (`dist/hook.js`, prebuilt from `scripts/hook.ts`), launched in exec form (`"command": "node"` plus `args`, no shell), which avoids the Git Bash start-up that shell-form hooks pay on Windows. It never calls a model and needs no network. It reads only numeric fields from the transcript tail (`message.usage`, `model`, `timestamp`, `isSidechain`) and computes `% = (input + cache_read + cache_creation) / contextWindow` for the latest main assistant call. It does not read, write or log conversation content.
 
 | Hook | What it does |
 |---|---|

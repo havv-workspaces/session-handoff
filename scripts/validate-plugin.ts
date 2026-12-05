@@ -48,10 +48,14 @@ export function validatePlugin(root: string): string[] {
     for (const g of hooks.hooks[ev] ?? []) {
       for (const h of g.hooks ?? []) {
         if (h.type !== 'command' || typeof h.command !== 'string') problems.push(`hooks/hooks.json: ${ev} has a non-command hook`);
-        else if (!h.command.includes('${CLAUDE_PLUGIN_ROOT}')) problems.push(`hooks/hooks.json: ${ev} command should use \${CLAUDE_PLUGIN_ROOT}`);
         else {
+          // exec form (command + args, no shell) or shell form (one command string); look at every string that can name a file
+          const parts = [h.command, ...(Array.isArray(h.args) ? h.args.filter((a: unknown) => typeof a === 'string') : [])];
+          const text = parts.join(' ');
+          if (!text.includes('${CLAUDE_PLUGIN_ROOT}')) problems.push(`hooks/hooks.json: ${ev} command should use \${CLAUDE_PLUGIN_ROOT}`);
+          if (h.args !== undefined && !Array.isArray(h.args)) problems.push(`hooks/hooks.json: ${ev} args must be an array`);
           // every file the command points at under the plugin root must exist (hooks run from the committed dist/)
-          for (const m of h.command.matchAll(/\$\{CLAUDE_PLUGIN_ROOT\}\/([^\s"']+)/g)) {
+          for (const m of text.matchAll(/\$\{CLAUDE_PLUGIN_ROOT\}\/([^\s"']+)/g)) {
             if (!fs.existsSync(path.join(root, m[1]))) problems.push(`hooks/hooks.json: ${ev} points at missing file ${m[1]}`);
           }
         }

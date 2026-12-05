@@ -200,5 +200,16 @@ test('hooks.json declares all five events with the shared script', () => {
   const h = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '..', 'hooks', 'hooks.json'), 'utf8')).hooks;
   assert.deepEqual(Object.keys(h).sort(), ['PostToolUse', 'PreCompact', 'SessionEnd', 'Stop', 'UserPromptSubmit']);
   assert.equal(h.PostToolUse[0].matcher, '*');
-  for (const ev of Object.keys(h)) assert.match(h[ev][0].hooks[0].command, /\$\{CLAUDE_PLUGIN_ROOT\}\/dist\/hook\.js/);
+  for (const ev of Object.keys(h)) assert.match(h[ev][0].hooks[0].args.join(' '), /\$\{CLAUDE_PLUGIN_ROOT\}\/dist\/hook\.js/);
+});
+
+test('hooks.json uses exec form (no shell): command is a bare executable and the script path is in args', () => {
+  const h = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '..', 'hooks', 'hooks.json'), 'utf8')).hooks;
+  for (const ev of Object.keys(h)) {
+    const hook = h[ev][0].hooks[0];
+    assert.equal(hook.type, 'command');
+    assert.equal(hook.command, 'node', `${ev}: command must be the bare executable name`);
+    assert.ok(Array.isArray(hook.args) && hook.args.length === 1, `${ev}: args must be a one-element array`);
+    assert.doesNotMatch(hook.command, /[\s"'$]/, `${ev}: command must not contain shell syntax`);
+  }
 });

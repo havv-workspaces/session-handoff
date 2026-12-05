@@ -8,7 +8,7 @@ Plugin [Claude Code](https://claude.com/claude-code) theo dõi mức đầy củ
 
 ## Cách hoạt động
 
-Mọi hook chạy cùng một script Node cục bộ (`dist/hook.js`, đóng gói sẵn từ `scripts/hook.ts`). Script không gọi model và không cần mạng. Nó chỉ đọc các trường số ở đuôi transcript (`message.usage`, `model`, `timestamp`, `isSidechain`) và tính `% = (input + cache_read + cache_creation) / contextWindow` cho lần gọi assistant chính mới nhất. Nó không đọc, ghi hay log nội dung hội thoại.
+Mọi hook chạy cùng một script Node cục bộ (`dist/hook.js`, đóng gói sẵn từ `scripts/hook.ts`), được chạy theo dạng exec (`"command": "node"` kèm `args`, không qua shell) để tránh chi phí khởi động Git Bash của dạng shell trên Windows. Script không gọi model và không cần mạng. Nó chỉ đọc các trường số ở đuôi transcript (`message.usage`, `model`, `timestamp`, `isSidechain`) và tính `% = (input + cache_read + cache_creation) / contextWindow` cho lần gọi assistant chính mới nhất. Nó không đọc, ghi hay log nội dung hội thoại.
 
 | Hook | Việc làm |
 |---|---|
