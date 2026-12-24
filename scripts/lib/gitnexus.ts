@@ -69,11 +69,11 @@ export function runGitnexusIndex(
   }
   const exe = det.exe ?? whichExe('gitnexus', env, platform) ?? 'gitnexus';
   let cmd = exe;
-  let args = ['analyze'];
+  let args = ['analyze', '--index-only'];
   if (platform === 'win32' && /\.(cmd|bat)$/i.test(exe)) {
     // .cmd shims cannot be spawned directly; arguments here are fixed literals, nothing user-controlled
     cmd = env.ComSpec || 'cmd.exe';
-    args = ['/d', '/s', '/c', exe, 'analyze'];
+    args = ['/d', '/s', '/c', exe, 'analyze', '--index-only'];
   }
   const r = spawnFn(cmd, args, { cwd: o.scopeRoot, shell: false, timeout: o.timeoutMs ?? 300000, stdio: 'ignore', windowsHide: true });
   const ok = r.status === 0 && !r.error;

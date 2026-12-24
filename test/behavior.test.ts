@@ -267,7 +267,7 @@ test('gitnexus run: off/undetected are silent no-ops; auto runs array args with 
   const r = runGitnexusIndex({ mode: 'auto', scopeRoot: repo, rootRepo: repo, env: { PATH: bin }, platform: PLAT }, spawnFn);
   assert.equal(r.ran, true);
   assert.equal(r.ok, true);
-  assert.deepEqual(seen[1], ['analyze']);
+  assert.deepEqual(seen[1], ['analyze', '--index-only']);
   const o = seen[2] as { shell: boolean; timeout: number; cwd: string };
   assert.equal(o.shell, false);
   assert.ok(o.timeout > 0);
